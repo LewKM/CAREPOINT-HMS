@@ -117,6 +117,44 @@
 
   // ---- motion: stagger index for entrance animations, count-up stat values
   const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const finePointer = window.matchMedia("(pointer: fine)").matches;
+
+  function initAtmosphere() {
+    if (calm) return;
+    const glow = document.createElement("div");
+    glow.className = "ambient-cursor";
+    document.body.appendChild(glow);
+    let x = -500, y = -500, tx = x, ty = y, frame;
+    document.addEventListener("pointermove", (e) => {
+      tx = e.clientX; ty = e.clientY; glow.style.opacity = "1";
+      if (!frame) {
+        frame = requestAnimationFrame(function follow() {
+          x += (tx - x) * .12; y += (ty - y) * .12;
+          glow.style.transform = `translate(${x}px, ${y}px)`;
+          frame = tx === x && ty === y ? null : requestAnimationFrame(follow);
+        });
+      }
+    }, { passive: true });
+    document.addEventListener("pointerleave", () => { glow.style.opacity = "0"; });
+
+    if (!finePointer) return;
+    document.querySelectorAll(".hero, .card, .stat").forEach((el) => {
+      el.addEventListener("pointermove", (e) => {
+        const r = el.getBoundingClientRect();
+        const px = (e.clientX - r.left) / r.width - .5;
+        const py = (e.clientY - r.top) / r.height - .5;
+        el.style.setProperty("--tilt-x", `${-py * 3.5}deg`);
+        el.style.setProperty("--tilt-y", `${px * 3.5}deg`);
+        if (el.classList.contains("hero")) el.style.transform = `perspective(900px) rotateX(${-py * 2}deg) rotateY(${px * 2}deg)`;
+        else el.style.transform = `perspective(900px) translateY(-3px) rotateX(${-py * 3.5}deg) rotateY(${px * 3.5}deg)`;
+      });
+      el.addEventListener("pointerleave", () => {
+        el.style.removeProperty("--tilt-x"); el.style.removeProperty("--tilt-y");
+        el.style.transform = "";
+      });
+    });
+  }
+
   function stagger() {
     document.querySelectorAll(".content, .stats, .stack, .grid, .beds").forEach((list) => {
       Array.from(list.children).forEach((el, i) => el.style.setProperty("--i", i));
@@ -377,6 +415,7 @@
 
   document.addEventListener("DOMContentLoaded", () => {
     syncRailToggle();
+    initAtmosphere();
     initPalette();
     initLive();
     stagger();
