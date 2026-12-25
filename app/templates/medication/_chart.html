@@ -1,0 +1,46 @@
+{# The medication chart on the admission page. Needs chart_context() from routers/medication.py. #}
+{% set DS = models.DoseStatus %}
+<div class="card" id="chart">
+  <div class="card-head"><h2>{{ m.icon("list-checks") }}Medication chart</h2>
+    <span class="row"><a class="btn btn-sm btn-ghost" href="?chart={{ chart_prev }}#chart" aria-label="Earlier days">{{ m.icon("chevron-left") }}</a><a class="btn btn-sm btn-ghost" href="?#chart">Today</a><a class="btn btn-sm btn-ghost" href="?chart={{ chart_next }}#chart" aria-label="Later days">{{ m.icon("chevron-right") }}</a></span></div>
+  {% if uncharted %}
+  <div class="card-body" style="border-bottom:1px solid var(--border)">
+    <div class="alert warn">{{ m.icon("info") }}<div style="flex:1"><strong>Prescribed but not on the chart</strong>
+      {% for i in uncharted %}<div class="row-between" style="margin-top:6px"><span>{{ i.drug.label }} · {{ i.dose }} · {{ i.frequency }}</span>
+        {{ m.post_button("/medication/admissions/" ~ adm.id ~ "/items/" ~ i.id, "Add to chart", "plus", "btn btn-sm") }}</div>{% endfor %}</div></div>
+  </div>{% endif %}
+  {% if orders %}
+  <div class="table-wrap"><table class="med-chart">
+    <thead><tr><th class="drug">Medicine</th>{% for d in chart_days %}<th class="{{ 'today' if d == today() }}">{{ d.strftime("%a %d %b") }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for o in orders %}
+      <tr class="{{ 'stopped' if o.stopped_at }}"><td class="drug"><div class="strong">{{ o.drug.label }}</div>
+        <div class="small">{{ o.item.dose }} · {{ o.item.frequency }}</div>
+        {% if o.is_critical %}<span class="badge tone-danger">Time-critical</span>{% endif %}
+        {% if o.stopped_at %}<div class="small muted">Stopped {{ o.stopped_at|dt }} by {{ o.stopped_by.display_name }}: {{ o.stop_reason }}</div>
+        {% elif current %}
+          <div class="small {{ 'danger-text strong' if o.needs_times else 'muted' }}">{{ o.next_text }}</div>
+          <div class="row" style="margin-top:6px">
+          {% if o.is_prn and can(user, "meds.give") %}<a class="btn btn-sm btn-primary" href="/medication/orders/{{ o.id }}/give">Give now</a>{% endif %}
+          {% if not o.is_prn and can(user, "meds.schedule") %}<details {{ 'open' if o.needs_times }}><summary class="small">Dose times</summary>
+            <form method="post" action="/medication/orders/{{ o.id }}/times" style="margin-top:6px">{{ m.csrf() }}
+              <div class="field"><label>Times (24-hour)</label><input type="text" name="times" value="{{ o.times|replace(',', ', ') }}" placeholder="08:00, 20:00" required></div>
+              <div class="field"><label>Every how many days</label><input type="number" name="every_days" min="1" max="31" value="{{ o.every_days }}"></div>
+              <label class="check" style="margin-bottom:8px"><input type="checkbox" name="is_critical" {{ 'checked' if o.is_critical }}>Time-critical</label>
+              <button class="btn btn-sm btn-primary" type="submit">Save times</button></form></details>{% endif %}
+          {% if can(user, "meds.stop") %}<details><summary class="small">Stop</summary>
+            <form method="post" action="/medication/orders/{{ o.id }}/stop" style="margin-top:6px">{{ m.csrf() }}
+              <div class="field"><input type="text" name="reason" placeholder="Reason" aria-label="Reason for stopping" required></div>
+              <button class="btn btn-sm" type="submit">Stop medicine</button></form></details>{% endif %}
+          </div>
+        {% endif %}</td>
+        {% for d in chart_days %}<td class="{{ 'today' if d == today() }}">
+          {% for x in grid[o.id][d] %}
+            {% if x.status == DS.DUE %}{% if current and can(user, "meds.give") and x.lateness != "upcoming" %}<a class="dose {{ x.lateness }}" href="/medication/doses/{{ x.id }}">{{ x.due_at|time }} {{ x.lateness }}</a>{% else %}<span class="dose">{{ x.due_at|time }}</span>{% endif %}
+            {% else %}<div class="dose {{ x.status.value }}" title="{{ x.reason or '' }}">{{ (x.given_at or x.at)|time }} {{ "✓" if x.status == DS.GIVEN else x.status.label }} <span class="who">{{ x.recorded_by.initials if x.recorded_by }}</span>
+              {% if current and not o.stopped_at and (x.recorded_by_id == user.id or user.role == Role.DOCTOR) %}<details><summary class="small">fix</summary>
+                <form method="post" action="/medication/doses/{{ x.id }}/correct">{{ m.csrf() }}<input type="text" name="reason" placeholder="What was wrong?" aria-label="What was wrong" required minlength="5"><button class="btn btn-sm" type="submit" style="margin-top:4px">Take back</button></form></details>{% endif %}</div>
+              {% if x.reason %}<div class="small muted" style="max-width:150px;margin-bottom:4px">{{ x.reason }}</div>{% endif %}{% endif %}
+          {% else %}<span class="muted">·</span>{% endfor %}</td>{% endfor %}</tr>
+    {% endfor %}</tbody></table></div>
+  {% elif not uncharted %}{{ m.empty("No medicines on the chart. Prescriptions written during the stay appear here.", "pill") }}{% endif %}
+</div>

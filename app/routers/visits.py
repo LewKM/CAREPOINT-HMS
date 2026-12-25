@@ -1,20 +1,25 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from sqlalchemy import select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
+from ..config import settings
 from ..db import get_db
 from ..models import (
-    PRIORITY_RANK, Admission, AdmissionStatus, AppointmentStatus, Bed, BedStatus, ChargeCategory, Department, Drug,
+    Admission, AdmissionStatus, AppointmentStatus, Bed, BedStatus, ChargeCategory, Consciousness, Department, Drug,
     Encounter, EncounterStatus, LabOrder, LabPriority, LabTest, Patient, Prescription, PrescriptionItem,
     PrescriptionStatus, Priority, Role, User, Vitals, VisitType, Ward, utcnow,
 )
 from ..permissions import can
 from ..security import require
+from ..services import safety
+from ..services.alerts import open_alerts, raise_early_warning
 from ..services.audit import audit
 from ..services.billing import charge
 from ..services.documents import document
+from ..services import medication
+from ..services.early_warning import news2, scores_for, urgency
 from ..templating import back, flash, redirect, render
 from ..utils import blank, day_bounds, get_or_404, parse_date, parse_decimal, parse_int
 from .appointments import open_visit, start_visit
@@ -57,9 +62,11 @@ def index(request: Request, status: str = "active", mine: str = "", user: User =
     visits = db.scalars(stmt).all()
     if status == "completed":
         visits = sorted(visits, key=lambda e: e.completed_at, reverse=True)
-    else:
-        visits = sorted(visits, key=lambda e: (PRIORITY_RANK[e.priority], e.checked_in_at))
-    return render(request, "visits/index.html", visits=visits, status=status, mine=mine)
+    # The score is clinical, so the front desk doesn't get it.
+    scores = scores_for(db, {e.id: e.patient for e in visits}) if can(user, "patients.clinical") else {}
+    if status != "completed":
+        visits.sort(key=lambda e: urgency(e, scores))
+    return render(request, "visits/index.html", visits=visits, status=status, mine=mine, scores=scores)
 
 
 @router.get("/new")
@@ -115,6 +122,7 @@ def _full_record(db: Session, encounter_id: int) -> Encounter:
         joinedload(Encounter.patient), joinedload(Encounter.doctor), joinedload(Encounter.department),
         joinedload(Encounter.vitals).joinedload(Vitals.recorded_by),
         joinedload(Encounter.prescriptions).joinedload(Prescription.items).joinedload(PrescriptionItem.drug),
+        joinedload(Encounter.prescriptions).selectinload(Prescription.alerts),
         joinedload(Encounter.lab_orders).joinedload(LabOrder.test),
         joinedload(Encounter.lab_orders).joinedload(LabOrder.performed_by),
         joinedload(Encounter.admission)).where(Encounter.id == encounter_id))
@@ -127,7 +135,7 @@ def _full_record(db: Session, encounter_id: int) -> Encounter:
 def show(request: Request, encounter_id: int, user: User = Depends(require("patients.clinical")),
          db: Session = Depends(get_db)):
     enc = _full_record(db, encounter_id)
-    ctx = dict(enc=enc, patient=enc.patient)
+    ctx = dict(enc=enc, patient=enc.patient, alerts=open_alerts(db, enc.id))
     if can(user, "prescriptions.write"):
         ctx["drugs"] = db.scalars(select(Drug).where(Drug.is_active).order_by(Drug.name)).all()
     if can(user, "lab.order"):
@@ -165,7 +173,8 @@ def record_vitals(request: Request, encounter_id: int, temperature: Annotated[st
                   systolic: Annotated[str, Form()] = "", diastolic: Annotated[str, Form()] = "",
                   pulse: Annotated[str, Form()] = "", respiratory_rate: Annotated[str, Form()] = "",
                   spo2: Annotated[str, Form()] = "", weight_kg: Annotated[str, Form()] = "",
-                  height_cm: Annotated[str, Form()] = "", notes: Annotated[str, Form()] = "",
+                  height_cm: Annotated[str, Form()] = "", on_oxygen: Annotated[str, Form()] = "",
+                  consciousness: Annotated[str, Form()] = "", notes: Annotated[str, Form()] = "",
                   priority: Annotated[str, Form()] = "", user: User = Depends(require("triage.record")),
                   db: Session = Depends(get_db)):
     enc = _active_encounter(db, encounter_id)
@@ -176,6 +185,8 @@ def record_vitals(request: Request, encounter_id: int, temperature: Annotated[st
             diastolic=parse_int(diastolic, minimum=20, maximum=200), pulse=parse_int(pulse, minimum=20, maximum=250),
             respiratory_rate=parse_int(respiratory_rate, minimum=4, maximum=80), spo2=parse_int(spo2, minimum=40, maximum=100),
             weight_kg=parse_decimal(weight_kg), height_cm=parse_decimal(height_cm), notes=blank(notes),
+            on_oxygen={"yes": True, "no": False}.get(on_oxygen),
+            consciousness=Consciousness(consciousness) if consciousness else None,
         )
     except ValueError as e:
         flash(request, f"Vitals not saved: {e}.", "error")
@@ -183,7 +194,7 @@ def record_vitals(request: Request, encounter_id: int, temperature: Annotated[st
     if v.temperature is not None and not (30 <= v.temperature <= 45):
         flash(request, "Vitals not saved: temperature must be between 30 and 45 °C.", "error")
         return redirect(f"/visits/{enc.id}#vitals")
-    if all(getattr(v, f) is None for f in ("temperature", "systolic", "pulse", "respiratory_rate", "spo2", "weight_kg")):
+    if all(getattr(v, f) is None for f in ("temperature", "systolic", "pulse", "respiratory_rate", "spo2", "weight_kg", "consciousness")):
         flash(request, "Enter at least one reading.", "error")
         return redirect(f"/visits/{enc.id}#vitals")
     db.add(v)
@@ -191,9 +202,16 @@ def record_vitals(request: Request, encounter_id: int, temperature: Annotated[st
         enc.priority = Priority(priority)
     if enc.status == EncounterStatus.WAITING:
         enc.status = EncounterStatus.TRIAGED
-    audit(db, request, user, "visit.vitals", "encounter", enc.id)
+    score = news2(v, enc.patient.date_of_birth)
+    if score and score.needs_doctor:
+        db.flush()  # the alert points at this reading
+        raise_early_warning(db, enc, v, score)
+    audit(db, request, user, "visit.vitals", "encounter", enc.id, f"NEWS2 {score.text}" if score else None)
     db.commit()
-    flash(request, "Vitals recorded." + (" Abnormal readings flagged." if v.flags else ""))
+    if score and score.needs_doctor:
+        flash(request, f"Vitals recorded. Early warning score {score.text} — doctors have been alerted. {score.response}", "error")
+    else:
+        flash(request, "Vitals recorded." + (" Abnormal readings flagged." if v.flags else ""))
     return redirect(f"/visits/{enc.id}#vitals")
 
 
@@ -228,15 +246,27 @@ def save_notes(request: Request, encounter_id: int, chief_complaint: Annotated[s
     return redirect(f"/visits/{enc.id}#consultation")
 
 
+@router.get("/{encounter_id}/prescriptions/check")
+def check_drugs(encounter_id: int, drug_id: Annotated[list[int], Query()] = [],
+                user: User = Depends(require("prescriptions.write")), db: Session = Depends(get_db)):
+    """Safety alerts while the prescription is being written. prescribe() runs the same check again."""
+    enc = get_or_404(db, Encounter, encounter_id)
+    drugs = {d.id: d for d in db.scalars(select(Drug).where(Drug.id.in_(drug_id)))}
+    return safety.check_for_patient(db, enc.patient, [drugs[i] for i in drug_id if i in drugs]).as_dict()
+
+
 @router.post("/{encounter_id}/prescriptions")
 def prescribe(request: Request, encounter_id: int, drug_id: Annotated[list[str], Form()] = [],
               dose: Annotated[list[str], Form()] = [], frequency: Annotated[list[str], Form()] = [],
               duration_days: Annotated[list[str], Form()] = [], quantity: Annotated[list[str], Form()] = [],
               instructions: Annotated[list[str], Form()] = [], notes: Annotated[str, Form()] = "",
+              seen: Annotated[list[str], Form()] = [], override_reason: Annotated[str, Form()] = "", drop: int | None = None,
               user: User = Depends(require("prescriptions.write")), db: Session = Depends(get_db)):
     enc = _active_encounter(db, encounter_id)
     rows = list(zip(drug_id, dose, frequency, duration_days, quantity, instructions))
-    items = []
+    if drop is not None:  # "Remove" on the safety review
+        rows = [r for i, r in enumerate(rows) if i != drop]
+    items, drugs = [], []
     try:
         for d_id, d_dose, d_freq, d_days, d_qty, d_instr in rows:
             if not d_id:
@@ -246,6 +276,7 @@ def prescribe(request: Request, encounter_id: int, drug_id: Annotated[list[str],
                 raise ValueError("an unknown drug was selected")
             if not d_dose.strip() or not d_freq.strip():
                 raise ValueError(f"dose and frequency are required for {drug.name}")
+            drugs.append(drug)
             items.append(PrescriptionItem(
                 drug_id=drug.id, dose=d_dose.strip(), frequency=d_freq.strip(),
                 duration_days=parse_int(d_days, minimum=1, maximum=365) or 1,
@@ -256,14 +287,30 @@ def prescribe(request: Request, encounter_id: int, drug_id: Annotated[list[str],
     if not items:
         flash(request, "Add at least one drug.", "error")
         return redirect(f"/visits/{enc.id}#prescriptions")
+    report = safety.check_for_patient(db, enc.patient, drugs)
+    reason = override_reason.strip()
+    unseen = [a for a in report.alerts if a.key not in seen]
+    needs_reason = bool(report.critical) and len(reason) < safety.MIN_REASON
+    if drop is not None or unseen or needs_reason:
+        error = "Write why this is still the right choice." if seen and drop is None and not unseen else None
+        return render(request, "visits/safety_review.html", status_code=422, enc=enc, patient=enc.patient,
+                      lines=list(zip(items, drugs)), report=report, notes=notes, override_reason=reason, error=error)
     _ensure_started(enc, user)
     rx = Prescription(encounter_id=enc.id, patient_id=enc.patient_id, doctor_id=user.id, notes=blank(notes),
-                      items=items, created_at=utcnow())
+                      items=items, created_at=utcnow(),
+                      alerts=[safety.accepted_alert(a, reason or None, user.id) for a in report.alerts])
     db.add(rx)
     db.flush()
-    audit(db, request, user, "prescription.created", "prescription", rx.id, f"{len(items)} item(s)")
+    audit(db, request, user, "prescription.created", "prescription", rx.id,
+          f"{len(items)} item(s)" + (f"; accepted {len(report.alerts)} safety alert(s)" if report.alerts else ""))
+    adm = enc.admission if settings.medication_chart else None
+    orders = []
+    if adm and adm.status == AdmissionStatus.ADMITTED:
+        orders = [medication.add_order(db, adm, rx, i, d, user) for i, d in zip(items, drugs)]
     db.commit()
     flash(request, "Prescription sent to pharmacy.")
+    for o in orders:
+        flash(request, f"On the ward chart: {o.drug.name}. {o.next_text}", "error" if o.needs_times else "success")
     return redirect(f"/visits/{enc.id}#prescriptions")
 
 
@@ -274,6 +321,7 @@ def cancel_prescription(request: Request, encounter_id: int, rx_id: int,
     if rx.encounter_id != encounter_id or rx.status != PrescriptionStatus.PENDING:
         raise HTTPException(409, "Only prescriptions still pending at the pharmacy can be cancelled.")
     rx.status, rx.cancel_reason = PrescriptionStatus.CANCELLED, f"Cancelled by {user.display_name}"
+    medication.stop_prescription(db, rx, user, "Prescription cancelled")
     audit(db, request, user, "prescription.cancelled", "prescription", rx.id)
     db.commit()
     flash(request, "Prescription cancelled.")
@@ -334,6 +382,9 @@ def complete(request: Request, encounter_id: int, user: User = Depends(require("
     if enc.admission and enc.admission.status == AdmissionStatus.ADMITTED:
         flash(request, "The patient is admitted — the visit closes when they are discharged from the ward.", "error")
         return redirect(f"/visits/{enc.id}")
+    if open_alerts(db, enc.id):
+        flash(request, "Acknowledge the open clinical alerts before closing this visit.", "error")
+        return redirect(f"/visits/{enc.id}#alerts")
     if not enc.diagnosis:
         flash(request, "Record a diagnosis before closing the visit.", "error")
         return redirect(f"/visits/{enc.id}#consultation")

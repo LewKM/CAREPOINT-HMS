@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Give {{ order.drug.name }}{% endblock %}
+{% macro scan(name, label, value, hint, autofocus=False) %}
+<div class="field"><label for="f-{{ name }}">{{ label }}</label>
+  <div class="scan" data-scan><input id="f-{{ name }}" type="text" name="{{ name }}" value="{{ value or '' }}" autocomplete="off" placeholder="Scan or type the code" {{ 'autofocus' if autofocus }}>
+    <button class="btn" type="button" data-camera hidden>{{ m.icon("smartphone") }}Camera</button></div><div class="hint">{{ hint }}</div></div>
+{% endmacro %}
+{% block content %}
+{% set adm = order.admission %}{% set action = "/medication/doses/" ~ dose.id if dose else "/medication/orders/" ~ order.id ~ "/give" %}
+{% set pending = order.item.prescription.status == models.PrescriptionStatus.PENDING %}
+<div class="crumbs"><a href="/medication?ward={{ adm.bed.ward_id }}">Medication round</a> <span>/</span> Give a dose</div>
+{# The MRN is left out on purpose, so it has to come from the wristband. #}
+<div class="patient-banner"><span class="avatar">{{ patient.first_name[0] }}{{ patient.last_name[0] }}</span>
+  <div style="flex:1;min-width:220px"><div class="pname">{{ patient.full_name }}</div>
+    <div class="facts"><span>{{ m.icon("cake") }}{{ patient.date_of_birth|date }}</span><span>{{ m.icon("user") }}{{ patient.gender.label }}, {{ patient.age }} y</span><span>{{ m.icon("bed") }}{{ adm.bed.ward.name }} · {{ adm.bed.label }}</span></div></div>
+  {% if patient.allergies %}<span class="allergy">{{ m.icon("triangle-alert") }}Allergies: {{ patient.allergies }}</span>{% else %}<span class="allergy none">{{ m.icon("shield-check") }}No known allergies</span>{% endif %}</div>
+{% if form.error %}<div class="alert danger" role="alert" style="margin-bottom:16px">{{ m.icon("circle-alert") }}<strong>{{ form.error }}</strong></div>{% endif %}
+<div class="split">
+  <form method="post" action="{{ action }}" class="card">
+    <div class="card-head"><h2>{{ m.icon("syringe") }}{{ order.drug.label }}</h2>{% if dose %}{{ m.badge(dose.lateness, dose.lateness|capitalize) }}{% else %}<span class="badge tone-info">As needed</span>{% endif %}</div>
+    <div class="card-body">
+      {{ m.csrf() }}<input type="hidden" name="status" value="given">
+      <dl class="kv">
+        <dt>Dose</dt><dd class="strong">{{ order.item.dose }}</dd>
+        <dt>Directions</dt><dd>{{ order.item.frequency }}{% if order.item.instructions %} · {{ order.item.instructions }}{% endif %}</dd>
+        {% if dose %}<dt>Due</dt><dd class="strong">{{ dose.due_at|dt }}</dd>{% endif %}
+        <dt>Last given</dt><dd>{% if last %}{{ last.given_at|dt }} by {{ last.recorded_by.full_name }}{% else %}Not given yet{% endif %}</dd>
+      </dl>
+      <hr>
+      {% if pending %}<div class="alert warn" style="margin-bottom:12px">{{ m.icon("package") }}<span>The pharmacy hasn't dispensed this yet. Only give it from ward stock.</span></div>{% endif %}
+      {{ m.safety_alerts(warnings) }}
+      {% for w in warnings %}<input type="hidden" name="seen" value="{{ w.key }}">{% endfor %}
+      {{ scan("wristband", "1. Patient's wristband", form.wristband, "Read it from the patient's wrist, never from a screen or the notes.", True) }}
+      {{ scan("label", "2. Medicine label", form.label, "") }}
+      <div class="field"><label class="check"><input type="checkbox" name="label_checked" {{ 'checked' if form.label_checked }}>No code on it: I have read the label and it matches</label></div>
+      <div class="form-grid">{{ m.field("given_time", "3. Time given", form.given_time, type="time", hint="Leave blank for now.") }}</div>
+      {% if warnings %}{{ m.textarea("reason", "Why should it still be given?", form.reason, rows=2, required=True) }}{% endif %}
+      <button class="btn btn-primary btn-block" type="submit">{{ m.icon("check") }}Record as given</button>
+    </div>
+  </form>
+  {% if dose %}
+  <form method="post" action="{{ action }}" class="card">
+    <div class="card-head"><h2>{{ m.icon("ban") }}Not given</h2></div>
+    <div class="card-body">{{ m.csrf() }}
+      {{ m.select("status", "What happened", [("refused","Patient refused"),("held","Held on clinical grounds"),("missed","Missed or not available")], "", blank="Choose…", required=True) }}
+      <div class="field"><label for="f-why">Reason <span class="req">*</span></label><textarea id="f-why" name="reason" rows="2" required minlength="3"></textarea></div>
+      <button class="btn btn-block" type="submit">Record as not given</button></div>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

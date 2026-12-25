@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Clinical alerts{% endblock %}
+{% block content %}
+{% call m.page_head("Clinical alerts", "Critical lab results and early warning scores. A doctor must acknowledge each one.") %}
+  <span class="live-stamp" data-live-stamp>Live</span>
+{% endcall %}
+<nav class="tabs" style="margin-bottom:14px">
+  {% if user.role == Role.DOCTOR %}<a class="{{ 'active' if view == 'mine' }}" href="?view=mine">Needs me</a>{% endif %}
+  <a class="{{ 'active' if view == 'all' }}" href="?view=all">All open</a>
+  <a class="{{ 'active' if view == 'done' }}" href="?view=done">Acknowledged</a>
+</nav>
+<div class="card" id="alerts" data-live="20">
+  {% if page.items %}
+  <ul class="list">{% for a in page.items %}
+    <li data-key="a{{ a.id }}" style="align-items:flex-start"><div class="grow">
+      <div class="row">{{ m.badge(a.severity) }}<a class="strong" href="/visits/{{ a.encounter_id }}{{ '#labs' if a.lab_order_id else '#vitals' }}">{{ a.title }}</a>
+        {% if not a.acknowledged_at and a.created_at < escalated_before %}<span class="badge tone-danger">Overdue</span>{% endif %}</div>
+      <div style="margin-top:4px">{{ a.detail }}</div>
+      <div class="small muted" style="margin-top:4px">{{ a.patient.full_name }} · {{ a.patient.mrn }} · for {{ a.recipient.display_name if a.recipient else "any doctor" }} · {{ a.created_at|ago }}</div>
+      {% if a.acknowledged_at %}<div class="small" style="margin-top:6px"><strong>{{ a.acknowledged_by.display_name }}</strong>, {{ a.acknowledged_at|dt }}: {{ a.action_taken }}</div>
+      {% elif can(user, "alerts.acknowledge") %}{{ m.acknowledge(a) }}{% endif %}
+    </div></li>
+  {% endfor %}</ul>
+  {% else %}{{ m.empty("Nothing acknowledged yet." if view == "done" else "No open alerts.", "circle-check") }}{% endif %}
+</div>
+{{ m.pagination(page) }}
+{% endblock %}

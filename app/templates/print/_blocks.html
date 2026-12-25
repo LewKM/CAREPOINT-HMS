@@ -12,6 +12,8 @@
     <td class="{{ 'out' if 'spo2' in f }}"><span class="label">SpO2</span><span class="reading">{{ v.spo2 or "—" }}</span> <span class="unit">%</span></td>
     <td><span class="label">Weight · BMI</span><span class="reading">{{ v.weight_kg or "—" }}</span> <span class="unit">kg{% if v.bmi %} · {{ v.bmi }}{% endif %}</span></td>
   </tr></table>
+  {% set score = news2(v, patient.date_of_birth) %}
+  {% if score %}<p class="note" style="margin-top:1.5mm">Early warning score (NEWS2): <strong>{{ score.text }}</strong>{% if score.missing %} — not recorded: {{ score.missing|join(", ") }}{% endif %}</p>{% endif %}
   {% if f %}<p class="note" style="margin-top:1.5mm">Shaded readings are outside adult reference ranges.</p>{% endif %}
 </div>
 {% endmacro %}
@@ -47,7 +49,7 @@
       <tr class="{{ 'abnormal' if o.is_abnormal }}">
         <td class="strong">{{ o.test.name }}<span class="sub">{{ o.test.code }} · {{ o.test.specimen }}</span></td>
         <td><span class="{{ 'flag' if o.is_abnormal }}">{{ o.result_value }} {{ o.test.unit or "" }}</span>
-          {% if o.is_abnormal %}<span class="sub flag">Abnormal</span>{% endif %}
+          {% if o.is_abnormal %}<span class="sub flag">{{ o.flag_label }}</span>{% endif %}
           {% if o.result_notes %}<span class="sub">{{ o.result_notes }}</span>{% endif %}</td>
         <td>{{ o.test.reference_range or "—" }}{% if o.test.reference_range and o.test.unit %} <span class="muted">{{ o.test.unit }}</span>{% endif %}</td>
         <td>{{ o.completed_at|dt }}{% if o.performed_by %}<span class="sub">{{ o.performed_by.full_name }}</span>{% endif %}</td>

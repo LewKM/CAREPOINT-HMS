@@ -4,15 +4,17 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import or_, select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..db import get_db
 from ..models import (
-    ChargeCategory, Drug, Prescription, PrescriptionItem, PrescriptionStatus, StockMovement, User, utcnow,
+    ChargeCategory, Drug, Prescription, PrescriptionAlert, PrescriptionItem, PrescriptionStatus, StockMovement, User, utcnow,
 )
 from ..security import require
+from ..services import safety
 from ..services.audit import audit
 from ..services.billing import charge
+from ..services.medication import stop_prescription
 from ..templating import flash, redirect, render
 from ..utils import blank, get_or_404, paginate, parse_date, parse_decimal, parse_int, today_local
 
@@ -46,14 +48,20 @@ def prescription(request: Request, rx_id: int, user: User = Depends(require("pha
                  db: Session = Depends(get_db)):
     rx = db.scalar(select(Prescription).options(
         joinedload(Prescription.patient), joinedload(Prescription.doctor), joinedload(Prescription.dispensed_by),
-        joinedload(Prescription.items).joinedload(PrescriptionItem.drug)).where(Prescription.id == rx_id))
+        joinedload(Prescription.items).joinedload(PrescriptionItem.drug),
+        selectinload(Prescription.alerts).joinedload(PrescriptionAlert.accepted_by)).where(Prescription.id == rx_id))
     if not rx:
         raise HTTPException(404)
-    return render(request, "pharmacy/prescription.html", rx=rx, patient=rx.patient)
+    new_alerts, unchecked = [], []
+    if rx.status == PrescriptionStatus.PENDING:
+        report, accepted = safety.check_prescription(db, rx)
+        new_alerts, unchecked = [a for a in report.alerts if a.key not in accepted], report.unchecked
+    return render(request, "pharmacy/prescription.html", rx=rx, patient=rx.patient, new_alerts=new_alerts, unchecked=unchecked)
 
 
 @router.post("/prescriptions/{rx_id}/dispense")
-def dispense(request: Request, rx_id: int, user: User = Depends(require("pharmacy.dispense")),
+def dispense(request: Request, rx_id: int, seen: Annotated[list[str], Form()] = [],
+             override_reason: Annotated[str, Form()] = "", user: User = Depends(require("pharmacy.dispense")),
              db: Session = Depends(get_db)):
     rx = get_or_404(db, Prescription, rx_id)
     if rx.status != PrescriptionStatus.PENDING:
@@ -65,6 +73,14 @@ def dispense(request: Request, rx_id: int, user: User = Depends(require("pharmac
     if short:
         flash(request, "Not enough stock: " + "; ".join(short) + ".", "error")
         return redirect(f"/pharmacy/prescriptions/{rx.id}")
+    # Anything new since the doctor sent it (an allergy added, another prescription) is confirmed here.
+    report, accepted = safety.check_prescription(db, rx)
+    new = [a for a in report.alerts if a.key not in accepted]
+    reason = override_reason.strip()
+    if any(a.key not in seen for a in new) or (any(a.is_critical for a in new) and len(reason) < safety.MIN_REASON):
+        flash(request, "Not dispensed: review the new safety alerts, and for critical ones write what the prescriber confirmed.", "error")
+        return redirect(f"/pharmacy/prescriptions/{rx.id}")
+    rx.alerts += [safety.accepted_alert(a, reason or None, user.id) for a in new]
     ref = f"RX-{rx.id}"
     for item in rx.items:
         drug = drugs[item.drug_id]
@@ -72,7 +88,8 @@ def dispense(request: Request, rx_id: int, user: User = Depends(require("pharmac
         charge(db, patient_id=rx.patient_id, encounter_id=rx.encounter_id, category=ChargeCategory.PHARMACY,
                description=f"Pharmacy — {drug.label}", unit_price=drug.unit_price, quantity=item.quantity, user_id=user.id)
     rx.status, rx.dispensed_by_id, rx.dispensed_at = PrescriptionStatus.DISPENSED, user.id, utcnow()
-    audit(db, request, user, "prescription.dispensed", "prescription", rx.id)
+    audit(db, request, user, "prescription.dispensed", "prescription", rx.id,
+          f"accepted {len(new)} new safety alert(s)" if new else None)
     db.commit()
     flash(request, f"Dispensed to {rx.patient.full_name}. Charges added to the bill.")
     return redirect("/pharmacy")
@@ -88,6 +105,7 @@ def cancel(request: Request, rx_id: int, reason: Annotated[str, Form()] = "",
         flash(request, "Give a reason so the prescriber knows why.", "error")
         return redirect(f"/pharmacy/prescriptions/{rx.id}")
     rx.status, rx.cancel_reason = PrescriptionStatus.CANCELLED, reason.strip()[:255]
+    stop_prescription(db, rx, user, f"Cancelled by the pharmacy: {rx.cancel_reason}")
     audit(db, request, user, "prescription.cancelled", "prescription", rx.id, rx.cancel_reason)
     db.commit()
     flash(request, "Prescription cancelled.")

@@ -11,7 +11,7 @@
         <tr><td colspan="6" style="background:var(--surface-2)" class="small strong muted">{{ cat|upper }}</td></tr>
         {% for t in items %}
         <tr class="{{ 'muted' if not t.is_active }}"><td class="strong">{{ t.name }}<div class="sub mono">{{ t.code }}</div></td><td>{{ t.specimen }}</td>
-          <td class="small">{{ t.reference_range or "—" }} {{ t.unit or "" }}</td><td class="right">{{ t.price|money(False) }}</td><td>{{ t.turnaround_hours }} h</td>
+          <td class="small">{{ t.reference_range or "—" }} {{ t.unit or "" }}{% if t.critical_low is not none or t.critical_high is not none %}<div class="sub">Critical {% if t.critical_low is not none %}≤ {{ t.critical_low|limit }}{% endif %} {% if t.critical_high is not none %}≥ {{ t.critical_high|limit }}{% endif %}</div>{% endif %}</td><td class="right">{{ t.price|money(False) }}</td><td>{{ t.turnaround_hours }} h</td>
           <td class="right">{% if not t.is_active %}<span class="badge tone-muted">Inactive</span> {% endif %}<a class="btn btn-sm btn-ghost" href="/lab/tests/{{ t.id }}">Edit</a></td></tr>
         {% endfor %}
       {% else %}<tr><td colspan="6">{{ m.empty("No tests yet.", "test-tubes") }}</td></tr>{% endfor %}</tbody>
@@ -28,6 +28,11 @@
         {{ m.field("specimen", "Specimen", edit.specimen if edit else "", required=True, attrs='list="lab-specimens"') }}
         {{ m.field("unit", "Unit", edit.unit if edit else "") }}
         {{ m.field("reference_range", "Reference range", edit.reference_range if edit else "", cls="span-2") }}
+        {{ m.field("ref_low", "Normal from", edit.ref_low|limit if edit else "", type="number", attrs='step="any"') }}
+        {{ m.field("ref_high", "Normal to", edit.ref_high|limit if edit else "", type="number", attrs='step="any"') }}
+        {{ m.field("critical_low", "Critical at or below", edit.critical_low|limit if edit else "", type="number", attrs='step="any"') }}
+        {{ m.field("critical_high", "Critical at or above", edit.critical_high|limit if edit else "", type="number", attrs='step="any"') }}
+        <p class="hint span-2" style="margin-top:0">Results are flagged from these limits. Left blank, a simple reference range such as 3.9–7.8 is used. A critical result alerts the doctor.</p>
         {{ m.field("price", "Price", edit.price if edit else "", type="number", required=True, attrs='step="0.01" min="0"') }}
         {{ m.field("turnaround_hours", "Turnaround (h)", edit.turnaround_hours if edit else "2", type="number") }}
       </div>

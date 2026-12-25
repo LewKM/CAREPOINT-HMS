@@ -1,7 +1,13 @@
 /* CarePoint HMS — design tokens first, components after. Light by default, dark via toggle or OS. */
+/* JetBrains Mono, self-hosted. Monospace runs wide, so size-adjust keeps layouts built for a narrower face intact. */
+@font-face { font-family: "JetBrains Mono"; font-weight: 100 800; font-display: swap; size-adjust: 92%; src: url("/static/fonts/jetbrains-mono-ext.woff2") format("woff2"); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "JetBrains Mono"; font-weight: 100 800; font-display: swap; size-adjust: 92%; src: url("/static/fonts/jetbrains-mono.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+/* No code ligatures: "<=" and "->" in clinical text must show as typed. */
+*, *::before, *::after { font-variant-ligatures: none !important; }
+
 :root {
-  --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-display: "Plus Jakarta Sans", var(--font);
+  --font: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-display: var(--font);
   --radius: 16px;
   --radius-sm: 10px;
   --content-max: 1600px;
@@ -83,7 +89,7 @@
 html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
 body {
   margin: 0; background: var(--bg); color: var(--text);
-  font: 14px/1.55 var(--font); font-feature-settings: "cv11", "tnum";
+  font: 14px/1.55 var(--font);
   -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
   transition: background-color .3s var(--ease), color .3s var(--ease);
 }
@@ -104,7 +110,7 @@ h3 { font-size: 14px; font-weight: 650; }
 p { margin: 0; }
 small, .small { font-size: 12px; }
 .muted { color: var(--muted); }
-.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; }
+.mono { font-size: 12.5px; }
 .nowrap { white-space: nowrap; }
 .right { text-align: right; }
 .strong { font-weight: 600; }
@@ -243,6 +249,9 @@ kbd { font: 600 11px/1 var(--font); padding: 3px 6px; border-radius: 6px; border
 .topbar-meta { margin-left: auto; display: flex; align-items: center; gap: 14px; color: var(--muted); font-size: 13px; }
 .topbar-meta .date { display: inline-flex; align-items: center; gap: 6px; }
 .topbar .theme-btn { color: var(--text-2); }
+.alerts-btn { position: relative; }
+.alerts-btn .count { position: absolute; top: -3px; right: -3px; min-width: 17px; padding: 0 4px; border-radius: 999px; background: var(--danger); color: #fff; font: 700 10.5px/17px var(--font); text-align: center; }
+.alerts-btn .count[hidden] { display: none; }
 .theme-btn svg { transition: transform .5s var(--ease-spring); }
 .theme-btn:hover svg { transform: rotate(-30deg); }
 .content { padding: 28px 32px 56px; max-width: var(--content-max); width: 100%; margin: 0 auto; }
@@ -600,10 +609,29 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
 .lookup-chip .grow { flex: 1; }
 
 /* ---------------------------------------------------------------- rx rows */
-.rx-row { display: grid; grid-template-columns: 2.2fr 1fr 1.2fr .7fr .7fr 1.4fr 34px; gap: 8px; align-items: end; margin-bottom: 8px; animation: pop .2s var(--ease) both; }
+.rx-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.1fr) 56px 72px minmax(0, 1.3fr) 34px; gap: 8px; align-items: end; margin-bottom: 8px; animation: pop .2s var(--ease) both; }
 .rx-row label { font-size: 11px; }
+/* A clipped "1010" reads as "1": no spinner and little padding, so the whole number always shows. */
+.rx-row input[type=number] { padding-inline: 8px; appearance: textfield; -moz-appearance: textfield; }
+.rx-row input[type=number]::-webkit-inner-spin-button, .rx-row input[type=number]::-webkit-outer-spin-button { appearance: none; margin: 0; }
 .rx-row .icon-btn { color: var(--muted); height: 40px; }
 .rx-row .icon-btn:hover { background: var(--danger-soft); color: var(--danger); }
+
+/* ---------------------------------------------------------------- medication chart */
+.med-chart td, .med-chart th { padding: 10px 12px; vertical-align: top; }
+.med-chart .today { background: var(--primary-soft); }
+.med-chart .drug { min-width: 210px; }
+.med-chart tr.stopped > td { opacity: .6; }
+.dose { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; padding: 4px 8px; border-radius: 8px; font-size: 12px; white-space: nowrap; color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-left: 3px solid var(--border-strong); }
+a.dose:hover { border-color: var(--primary); text-decoration: none; }
+.dose.given { border-left-color: var(--success); }
+.dose.overdue, .dose.missed { border-left-color: var(--danger); color: var(--danger); }
+.dose.refused, .dose.held { border-left-color: var(--warn); color: var(--warn); }
+.dose.due { border-left-color: var(--info); }
+.dose .who { color: var(--muted); }
+.scan { display: flex; gap: 8px; }
+.scan input { flex: 1; min-width: 0; font-size: 16px; }
+.scan-video { width: 100%; max-height: 320px; border-radius: 12px; margin-top: 8px; background: #000; object-fit: cover; }
 
 /* ---------------------------------------------------------------- pagination */
 .pagination { display: flex; align-items: center; justify-content: space-between; padding: 12px 20px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; }

@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     timezone: str = "Africa/Nairobi"
     session_max_age: int = 60 * 60 * 8  # rolling 8h shift
     https_only: bool = False
+    medication_chart: bool = False  # inpatient medication chart and bedside checks
 
 
 settings = Settings()

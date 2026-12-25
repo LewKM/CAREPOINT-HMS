@@ -5,9 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}{{ settings.app_name }}{% endblock %} · {{ settings.hospital_name }}</title>
   <script>try{var d=document.documentElement,t=localStorage.getItem("cp-theme");if(t)d.dataset.theme=t;if(localStorage.getItem("cp-sidebar")==="rail")d.classList.add("rail")}catch(e){}</script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;550;600;650;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="preload" href="/static/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="{{ asset('css/app.css') }}">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230d7c74'/%3E%3Cpath d='M13 8h6v5h5v6h-5v5h-6v-5H8v-6h5z' fill='white'/%3E%3C/svg%3E">
   <script src="{{ asset('js/app.js') }}" defer></script>
@@ -87,6 +85,7 @@
       <div class="topbar-meta">
         <span class="date">{{ m.icon("calendar") }}{{ today().strftime("%A, %d %B %Y") }}</span>
         <span class="badge plain tone-primary">{{ user.role.label }}</span>
+        {% if can(user, "alerts.view") %}<a class="icon-btn theme-btn alerts-btn" href="/alerts" data-alerts aria-label="Clinical alerts" title="Clinical alerts">{{ m.icon("siren") }}<span class="count" hidden></span></a>{% endif %}
         <button class="icon-btn theme-btn" data-theme-toggle title="Toggle theme" aria-label="Toggle dark mode">{{ m.icon("sun-moon") }}</button>
       </div>
       </div>

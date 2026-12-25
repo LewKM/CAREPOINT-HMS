@@ -27,6 +27,14 @@ PERMISSIONS: dict[str, frozenset[Role]] = {
     "consult.perform": frozenset({DOCTOR}),
     "prescriptions.write": frozenset({DOCTOR}),
     "lab.order": frozenset({DOCTOR}),
+    # Critical results and early-warning scores
+    "alerts.view": frozenset({DOCTOR, NURSE}),
+    "alerts.acknowledge": frozenset({DOCTOR}),
+    # Inpatient medication chart
+    "meds.view": frozenset({DOCTOR, NURSE}),
+    "meds.give": frozenset({DOCTOR, NURSE}),
+    "meds.schedule": frozenset({DOCTOR, NURSE}),
+    "meds.stop": frozenset({DOCTOR}),
     # Wards
     "wards.view": frozenset({ADMIN, DOCTOR, NURSE, RECEPTION}),
     "wards.admit": frozenset({DOCTOR}),

@@ -25,7 +25,7 @@
       <tr data-key="v{{ e.id }}" {% if can(user, "patients.clinical") %}class="row-link" data-href="/visits/{{ e.id }}"{% endif %}>
         <td>{{ m.patient_cell(e.patient) }}</td>
         <td>{{ e.visit_type.label }}</td>
-        <td>{{ m.badge(e.priority) }}</td>
+        <td>{{ m.badge(e.priority) }}{% if e.id in scores %} {{ m.news(scores[e.id]) }}{% endif %}</td>
         <td>{{ e.department.name }}<div class="sub">{{ e.doctor.display_name if e.doctor else "Next available doctor" }}</div></td>
         <td>{{ m.badge(e.status) }}</td>
         <td class="nowrap muted">{% if status == "completed" %}{{ e.completed_at|time }}{% else %}<span class="wait {{ e.checked_in_at|wait_tone if e.status != models.EncounterStatus.IN_PROGRESS }}">{{ e.checked_in_at|ago }}</span>{% endif %}</td>

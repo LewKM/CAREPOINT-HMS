@@ -1,0 +1,7 @@
+{% extends "print/_small.html" %}
+{% block title %}Medicine labels{% endblock %}
+{% block content %}
+{% for i, code, qr in labels %}<div class="tag" style="width:90mm">{{ qr|safe }}<div><div class="big">{{ i.drug.label }}</div>
+  <div>{{ i.dose }} · {{ i.frequency }} · {{ i.duration_days }} days · Qty {{ i.quantity }}</div>{% if i.instructions %}<div>{{ i.instructions }}</div>{% endif %}
+  <div><strong>{{ patient.full_name }}</strong> · {{ patient.mrn }}</div><div>{{ code }} · {{ settings.hospital_name }}</div></div></div>{% endfor %}
+{% endblock %}

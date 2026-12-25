@@ -1,0 +1,11 @@
+{# Open alerts for one patient, at the top of the visit and admission pages. #}
+{% if alerts %}
+<div class="card" id="alerts" style="margin-bottom:16px">
+  <div class="card-head"><h2>{{ m.icon("siren") }}Needs acknowledging</h2></div>
+  <ul class="list">{% for a in alerts %}
+    <li style="align-items:flex-start"><div class="grow"><div class="row">{{ m.badge(a.severity) }}<span class="strong">{{ a.title }}</span><span class="small muted">{{ a.created_at|ago }}</span></div>
+      <div style="margin-top:4px">{{ a.detail }}</div>
+      {% if can(user, "alerts.acknowledge") %}{{ m.acknowledge(a) }}{% endif %}</div></li>
+  {% endfor %}</ul>
+</div>
+{% endif %}

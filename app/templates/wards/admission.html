@@ -7,10 +7,33 @@
 {% call m.patient_banner(patient, show_allergies=can(user, "patients.clinical")) %}
   {{ m.badge(adm.status) }}
   {% if can(user, "patients.clinical") %}<a class="btn" href="/visits/{{ adm.encounter_id }}">{{ m.icon("stethoscope") }}Visit record</a>{% endif %}
+  {% if current and settings.medication_chart %}<a class="btn" href="/medication/admissions/{{ adm.id }}/wristband">{{ m.icon("printer") }}Wristband</a>{% endif %}
 {% endcall %}
+{% if can(user, "patients.clinical") %}{% include "alerts/_open.html" %}{% endif %}
 <div class="split">
   <div class="stack">
     {% if can(user, "patients.clinical") %}
+    <div class="card" id="observations">
+      <div class="card-head"><h2>{{ m.icon("heart-pulse") }}Observations</h2>
+        <span class="row">{{ m.news(current_score(observations, patient.date_of_birth)) }}
+          {% if current and can(user, "triage.record") %}<a class="btn btn-sm btn-primary" href="/visits/{{ adm.encounter_id }}#vitals">{{ m.icon("plus") }}Record vitals</a>{% endif %}</span></div>
+      {% if observations %}
+      <div class="table-wrap"><table>
+        <thead><tr><th>Time</th><th>NEWS2</th><th>Temp</th><th>BP</th><th>Pulse</th><th>Resp.</th><th>SpO₂</th><th>By</th></tr></thead>
+        <tbody>{% for v in observations %}{% set f = v.flags %}
+          <tr><td class="nowrap">{{ v.recorded_at|dt }}</td><td>{{ m.news(news2(v, patient.date_of_birth)) or "—" }}</td>
+            <td class="{{ 'danger-text strong' if 'temperature' in f }}">{{ v.temperature if v.temperature is not none else "—" }}</td>
+            <td class="{{ 'danger-text strong' if 'bp' in f }}">{{ v.systolic or "—" }}/{{ v.diastolic or "—" }}</td>
+            <td class="{{ 'danger-text strong' if 'pulse' in f }}">{{ v.pulse or "—" }}</td>
+            <td class="{{ 'danger-text strong' if 'respiratory_rate' in f }}">{{ v.respiratory_rate or "—" }}</td>
+            <td class="{{ 'danger-text strong' if 'spo2' in f }}">{{ v.spo2 or "—" }}{% if v.on_oxygen %} <span class="small muted">on O₂</span>{% endif %}</td>
+            <td class="muted">{{ v.recorded_by.full_name if v.recorded_by else "—" }}</td></tr>
+        {% endfor %}</tbody></table></div>
+      {% else %}{{ m.empty("No vitals recorded.", "heart-pulse") }}{% endif %}
+    </div>
+    {% endif %}
+    {% if can(user, "patients.clinical") %}
+    {% if orders is defined %}{% include "medication/_chart.html" %}{% endif %}
     <div class="card" id="notes">
       <div class="card-head"><h2>{{ m.icon("notebook-pen") }}Ward notes</h2><span class="small muted">{{ adm.notes|length }} entries</span></div>
       {% if current and can(user, "wards.notes") %}

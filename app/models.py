@@ -19,6 +19,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
+from .utils import TZ
 
 
 def utcnow() -> datetime:
@@ -128,6 +129,15 @@ class PrescriptionStatus(LabeledEnum):
     CANCELLED = "cancelled"
 
 
+class DoseStatus(LabeledEnum):
+    DUE = "due"
+    GIVEN = "given"
+    REFUSED = "refused"
+    HELD = "held"            # a clinical decision not to give it
+    MISSED = "missed"        # not given for any other reason
+    CANCELLED = "cancelled"  # stopped before it was due, or entered in error
+
+
 class LabPriority(LabeledEnum):
     ROUTINE = "routine"
     URGENT = "urgent"
@@ -146,6 +156,49 @@ class LabStatus(LabeledEnum):
     COLLECTED = "collected"
     COMPLETED = "completed"
     CANCELLED = "cancelled"
+
+
+class LabFlag(LabeledEnum):
+    NORMAL = "normal"
+    LOW = "low"
+    HIGH = "high"
+    ABNORMAL = "abnormal"
+    CRITICAL_LOW = "critical_low"
+    CRITICAL_HIGH = "critical_high"
+    CRITICAL = "critical"
+
+    @property
+    def label(self) -> str:
+        return self.value.replace("_", " ").capitalize()
+
+    @property
+    def is_critical(self) -> bool:
+        return self.value.startswith("critical")
+
+
+class Consciousness(LabeledEnum):
+    """ACVPU scale."""
+
+    ALERT = "alert"
+    CONFUSED = "confused"
+    VOICE = "voice"
+    PAIN = "pain"
+    UNRESPONSIVE = "unresponsive"
+
+    @property
+    def label(self) -> str:
+        return {"confused": "New confusion", "voice": "Responds to voice", "pain": "Responds to pain"}.get(self.value, super().label)
+
+
+class AlertKind(LabeledEnum):
+    LAB_CRITICAL = "lab_critical"
+    EARLY_WARNING = "early_warning"
+    MEDICATION_OVERDUE = "medication_overdue"
+
+
+class AlertSeverity(LabeledEnum):
+    CRITICAL = "critical"
+    WARNING = "warning"
 
 
 class InvoiceStatus(LabeledEnum):
@@ -334,6 +387,8 @@ class Vitals(Base):
     pulse: Mapped[int | None] = mapped_column(Integer)
     respiratory_rate: Mapped[int | None] = mapped_column(Integer)
     spo2: Mapped[int | None] = mapped_column(Integer)
+    on_oxygen: Mapped[bool | None] = mapped_column(Boolean)  # None: not recorded
+    consciousness: Mapped[Consciousness | None] = mapped_column(_enum(Consciousness))
     weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(5, 1))
     height_cm: Mapped[Decimal | None] = mapped_column(Numeric(5, 1))
     notes: Mapped[str | None] = mapped_column(Text)
@@ -513,6 +568,7 @@ class Prescription(Base):
     doctor: Mapped[User] = relationship(foreign_keys=[doctor_id])
     dispensed_by: Mapped[User | None] = relationship(foreign_keys=[dispensed_by_id])
     items: Mapped[list["PrescriptionItem"]] = relationship(back_populates="prescription", cascade="all, delete-orphan")
+    alerts: Mapped[list["PrescriptionAlert"]] = relationship(order_by="PrescriptionAlert.id", cascade="all, delete-orphan")
 
 
 class PrescriptionItem(Base):
@@ -531,6 +587,25 @@ class PrescriptionItem(Base):
     drug: Mapped[Drug] = relationship()
 
 
+class PrescriptionAlert(Base):
+    """A safety alert that was shown and accepted, by the prescriber or later by the pharmacist."""
+
+    __tablename__ = "prescription_alerts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    prescription_id: Mapped[int] = mapped_column(ForeignKey("prescriptions.id"), index=True)
+    key: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(20))  # allergy, interaction, duplicate
+    severity: Mapped[str] = mapped_column(String(20))
+    title: Mapped[str] = mapped_column(String(255))
+    detail: Mapped[str] = mapped_column(Text)
+    override_reason: Mapped[str | None] = mapped_column(Text)
+    accepted_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
+
+    accepted_by: Mapped[User] = relationship()
+
+
 # ---------------------------------------------------------------- laboratory
 
 class LabTest(Base):
@@ -543,6 +618,11 @@ class LabTest(Base):
     specimen: Mapped[str] = mapped_column(String(60))
     unit: Mapped[str | None] = mapped_column(String(30))
     reference_range: Mapped[str | None] = mapped_column(String(120))
+    # Numeric limits for automatic flags. Without ref_* the written range is used where it is a plain one.
+    ref_low: Mapped[Decimal | None] = mapped_column(Numeric(12, 3))
+    ref_high: Mapped[Decimal | None] = mapped_column(Numeric(12, 3))
+    critical_low: Mapped[Decimal | None] = mapped_column(Numeric(12, 3))
+    critical_high: Mapped[Decimal | None] = mapped_column(Numeric(12, 3))
     price: Mapped[Decimal] = mapped_column(Money, default=0)
     turnaround_hours: Mapped[int] = mapped_column(Integer, default=2)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -562,6 +642,7 @@ class LabOrder(Base):
     result_value: Mapped[str | None] = mapped_column(Text)
     result_notes: Mapped[str | None] = mapped_column(Text)
     is_abnormal: Mapped[bool] = mapped_column(Boolean, default=False)
+    result_flag: Mapped[LabFlag | None] = mapped_column(_enum(LabFlag))  # None: not judged automatically
     collected_at: Mapped[datetime | None] = mapped_column(Timestamp)
     collected_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     completed_at: Mapped[datetime | None] = mapped_column(Timestamp)
@@ -573,6 +654,42 @@ class LabOrder(Base):
     test: Mapped[LabTest] = relationship()
     ordered_by: Mapped[User] = relationship(foreign_keys=[ordered_by_id])
     performed_by: Mapped[User | None] = relationship(foreign_keys=[performed_by_id])
+
+    @property
+    def is_critical(self) -> bool:
+        return self.result_flag is not None and self.result_flag.is_critical
+
+    @property
+    def flag_label(self) -> str:
+        """What to print next to an out-of-range result; empty when there is nothing to flag."""
+        if not self.is_abnormal:
+            return ""
+        return self.result_flag.label if self.result_flag and self.result_flag != LabFlag.NORMAL else "Abnormal"
+
+
+# ---------------------------------------------------------------- alerts
+
+class ClinicalAlert(Base):
+    __tablename__ = "clinical_alerts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[AlertKind] = mapped_column(_enum(AlertKind))
+    severity: Mapped[AlertSeverity] = mapped_column(_enum(AlertSeverity))
+    patient_id: Mapped[int] = mapped_column(ForeignKey("patients.id"), index=True)
+    encounter_id: Mapped[int] = mapped_column(ForeignKey("encounters.id"), index=True)
+    lab_order_id: Mapped[int | None] = mapped_column(ForeignKey("lab_orders.id"), index=True)
+    vitals_id: Mapped[int | None] = mapped_column(ForeignKey("vitals.id"))
+    recipient_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))  # None: any doctor
+    title: Mapped[str] = mapped_column(String(255))
+    detail: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow, index=True)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(Timestamp, index=True)
+    acknowledged_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    action_taken: Mapped[str | None] = mapped_column(Text)
+
+    patient: Mapped[Patient] = relationship()
+    recipient: Mapped[User | None] = relationship(foreign_keys=[recipient_id])
+    acknowledged_by: Mapped[User | None] = relationship(foreign_keys=[acknowledged_by_id])
 
 
 # ---------------------------------------------------------------- billing
@@ -638,6 +755,85 @@ class Payment(Base):
 
     invoice: Mapped[Invoice] = relationship(back_populates="payments")
     received_by: Mapped[User | None] = relationship()
+
+
+# ---------------------------------------------------------------- medication chart
+
+class MedicationOrder(Base):
+    """One prescribed drug on an inpatient's chart."""
+
+    __tablename__ = "medication_orders"
+    __table_args__ = (UniqueConstraint("admission_id", "prescription_item_id", name="uq_medication_orders_admission_item"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    admission_id: Mapped[int] = mapped_column(ForeignKey("admissions.id"), index=True)
+    prescription_item_id: Mapped[int] = mapped_column(ForeignKey("prescription_items.id"), index=True)
+    drug_id: Mapped[int] = mapped_column(ForeignKey("drugs.id"))
+    times: Mapped[str] = mapped_column(String(120), default="")  # "08:00,20:00", hospital time
+    every_days: Mapped[int] = mapped_column(Integer, default=1)
+    is_prn: Mapped[bool] = mapped_column(Boolean, default=False)
+    min_hours: Mapped[int | None] = mapped_column(Integer)  # as-needed drugs: shortest gap between doses
+    is_critical: Mapped[bool] = mapped_column(Boolean, default=False)  # a late dose alerts the doctor
+    starts_at: Mapped[datetime] = mapped_column(Timestamp)
+    ends_at: Mapped[datetime] = mapped_column(Timestamp)
+    created_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
+    stopped_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    stopped_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    stop_reason: Mapped[str | None] = mapped_column(String(255))
+
+    admission: Mapped[Admission] = relationship()
+    item: Mapped[PrescriptionItem] = relationship()
+    drug: Mapped[Drug] = relationship()
+    stopped_by: Mapped[User | None] = relationship(foreign_keys=[stopped_by_id])
+    doses: Mapped[list["MedicationDose"]] = relationship(back_populates="order", cascade="all, delete-orphan")
+
+    @property
+    def needs_times(self) -> bool:
+        """The frequency wasn't understood, so nothing is scheduled until someone sets the times."""
+        return not (self.is_prn or self.times or self.doses)
+
+    @property
+    def next_due(self) -> datetime | None:
+        return min((d.due_at for d in self.doses if d.status == DoseStatus.DUE), default=None)
+
+    @property
+    def next_text(self) -> str:
+        if self.is_prn:
+            return f"As needed, at least {self.min_hours} hours apart."
+        if self.needs_times:
+            return "The frequency wasn't recognised: set the dose times on the chart."
+        return f"Next dose {self.next_due.astimezone(TZ):%a %d %b, %H:%M}." if self.next_due else "No doses left in this course."
+
+
+class MedicationDose(Base):
+    __tablename__ = "medication_doses"
+    __table_args__ = (UniqueConstraint("order_id", "due_at", name="uq_medication_doses_order_due"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("medication_orders.id"), index=True)
+    due_at: Mapped[datetime | None] = mapped_column(Timestamp, index=True)  # None: an as-needed dose
+    status: Mapped[DoseStatus] = mapped_column(_enum(DoseStatus), default=DoseStatus.DUE, index=True)
+    given_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    recorded_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    recorded_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    label_scanned: Mapped[bool] = mapped_column(Boolean, default=False)
+    reason: Mapped[str | None] = mapped_column(Text)
+    alert_id: Mapped[int | None] = mapped_column(ForeignKey("clinical_alerts.id"), index=True)
+
+    order: Mapped[MedicationOrder] = relationship(back_populates="doses")
+    recorded_by: Mapped[User | None] = relationship()
+
+    @property
+    def at(self) -> datetime:
+        """Where it sits on the chart."""
+        return self.due_at or self.given_at or self.recorded_at
+
+    @property
+    def lateness(self) -> str:
+        """For a dose still due: overdue, due (within an hour either side) or upcoming."""
+        gap = (utcnow() - self.due_at).total_seconds()
+        return "overdue" if gap > 3600 else "due" if gap >= -3600 else "upcoming"
 
 
 # ---------------------------------------------------------------- audit

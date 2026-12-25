@@ -4,7 +4,8 @@
 {% block content %}
 {% set pending = rx.status == models.PrescriptionStatus.PENDING %}
 <div class="crumbs"><a href="/pharmacy">Pharmacy</a> <span>/</span> RX-{{ rx.id }}</div>
-{% call m.patient_banner(patient) %}{{ m.badge(rx.status) }}{% endcall %}
+{% call m.patient_banner(patient) %}{{ m.badge(rx.status) }}
+  {% if settings.medication_chart and rx.status != models.PrescriptionStatus.CANCELLED and can(user, "pharmacy.dispense") %}<a class="btn" href="/medication/prescriptions/{{ rx.id }}/labels">{{ m.icon("printer") }}Labels</a>{% endif %}{% endcall %}
 <div class="split">
   <div class="card">
     <div class="card-head"><h2>{{ m.icon("pill") }}Items</h2><span class="small muted">Prescribed by {{ rx.doctor.display_name }} · {{ rx.created_at|dt }}</span></div>
@@ -21,6 +22,7 @@
       {% endfor %}</tbody>
       <tfoot><tr><td colspan="{{ 4 if pending else 3 }}">Total charged to the bill on dispensing</td><td class="right">{{ ns.total|money }}</td></tr></tfoot>
     </table></div>
+    {% if rx.alerts %}<div class="card-body"><div class="fieldset-title">Safety alerts already accepted</div>{{ m.safety_alerts(rx.alerts) }}</div>{% endif %}
     {% if rx.notes %}<div class="card-body"><span class="muted small">Prescriber notes:</span> {{ rx.notes }}</div>{% endif %}
   </div>
   <div class="stack">
@@ -31,7 +33,12 @@
         {% if ns.short %}<div class="alert danger" style="margin-bottom:12px">{{ m.icon("triangle-alert") }}<span>Not enough stock for every item. Restock or cancel with a reason.</span></div>{% endif %}
         {% if patient.allergies %}<div class="alert warn" style="margin-bottom:12px">{{ m.icon("triangle-alert") }}<span>Allergies: <strong>{{ patient.allergies }}</strong></span></div>{% endif %}
         <form method="post" action="/pharmacy/prescriptions/{{ rx.id }}/dispense" data-confirm="Confirm all items have been handed to the patient?">
-          {{ m.csrf() }}<button class="btn btn-primary btn-block" type="submit" {{ 'disabled' if ns.short }}>{{ m.icon("check") }}Mark as dispensed</button>
+          {{ m.csrf() }}
+          {% if new_alerts %}<div class="fieldset-title">New since it was prescribed</div>{{ m.safety_alerts(new_alerts) }}
+            {% for a in new_alerts %}<input type="hidden" name="seen" value="{{ a.key }}">{% endfor %}
+            {% if new_alerts|selectattr("is_critical")|list %}{{ m.textarea("override_reason", "What did the prescriber confirm?", rows=2, required=True) }}{% endif %}{% endif %}
+          {{ m.unchecked(unchecked) }}{% if new_alerts or unchecked %}<div style="height:12px"></div>{% endif %}
+          <button class="btn btn-primary btn-block" type="submit" {{ 'disabled' if ns.short }}>{{ m.icon("check") }}Mark as dispensed</button>
         </form>
         <hr>
         <form method="post" action="/pharmacy/prescriptions/{{ rx.id }}/cancel" data-confirm="Cancel this prescription?">

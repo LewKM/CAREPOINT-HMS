@@ -8,6 +8,8 @@
 </div>
 <div class="split-wide">
   <div class="stack">
+    {% if doses_waiting %}<a class="alert warn" href="/medication" style="text-decoration:none">{{ m.icon("list-checks") }}<span><strong>{{ doses_waiting }} dose{{ "s" if doses_waiting != 1 }}</strong> due or overdue. Open the medication round.</span></a>{% endif %}
+    {% include "alerts/_card.html" %}
     <div class="card">
       <div class="card-head"><h2>{{ m.icon("activity") }}Triage queue</h2><a class="btn btn-sm btn-ghost" href="/visits?status=waiting">Open queue</a></div>
       {% if triage %}
@@ -24,9 +26,10 @@
       <div class="card-head"><h2>{{ m.icon("bed-double") }}Ward round list</h2><a class="btn btn-sm btn-ghost" href="/admissions">All admissions</a></div>
       {% if inpatients %}
       <div class="table-wrap"><table>
-        <thead><tr><th>Patient</th><th>Bed</th><th>Doctor</th><th>Day</th><th></th></tr></thead>
+        <thead><tr><th>Patient</th><th>Bed</th><th>Score</th><th>Doctor</th><th>Day</th><th></th></tr></thead>
         <tbody>{% for a in inpatients %}
           <tr><td>{{ m.patient_cell(a.patient, link=False) }}</td><td>{{ a.bed.ward.name }}<div class="sub">{{ a.bed.label }}</div></td>
+            <td>{{ m.news(scores.get(a.encounter_id)) or "—" }}</td>
             <td>{{ a.admitting_doctor.display_name }}</td><td>{{ a.days }}</td>
             <td class="right"><a class="btn btn-sm" href="/admissions/{{ a.id }}">{{ m.icon("notebook-pen") }}Notes</a></td></tr>
         {% endfor %}</tbody></table></div>

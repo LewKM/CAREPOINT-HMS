@@ -25,6 +25,7 @@
 </div>
 
 {% if not active %}<div class="alert info" style="margin-bottom:16px">{{ m.icon("lock") }}<span>This visit was closed {{ enc.completed_at|dt }}. Records are read-only.</span></div>{% endif %}
+{% include "alerts/_open.html" %}
 
 <div class="split">
   <div class="stack">
@@ -72,15 +73,17 @@
             <tr><td style="padding:6px 0" class="strong">{{ i.drug.label }}</td><td style="padding:6px 8px">{{ i.dose }} · {{ i.frequency }} · {{ i.duration_days }} days</td><td style="padding:6px 0" class="right muted">Qty {{ i.quantity }}</td></tr>
             {% if i.instructions %}<tr><td colspan="3" class="small muted" style="padding:0 0 6px">{{ i.instructions }}</td></tr>{% endif %}
           {% endfor %}</tbody></table>
+          {% for a in rx.alerts %}<div class="small {{ 'danger-text' if a.severity == 'critical' else 'warn-text' }}">⚠ {{ a.title }}{% if a.override_reason %} — accepted: {{ a.override_reason }}{% endif %}</div>{% endfor %}
           {% if rx.cancel_reason %}<div class="small warn-text">{{ rx.cancel_reason }}</div>{% endif %}
         </div></li>
       {% endfor %}</ul>
       {% elif not (active and can(user, "prescriptions.write")) %}{{ m.empty("No prescriptions for this visit.", "pill") }}{% endif %}
       {% if active and can(user, "prescriptions.write") %}
-      <form method="post" action="/visits/{{ enc.id }}/prescriptions" class="card-body" style="border-top:1px solid var(--border)" data-repeat>
+      <form method="post" action="/visits/{{ enc.id }}/prescriptions" class="card-body" style="border-top:1px solid var(--border)" data-repeat data-rx-check="/visits/{{ enc.id }}/prescriptions/check">
         {{ m.csrf() }}
         <div class="fieldset-title">New prescription</div>
         <div data-rows></div>
+        <div data-rx-alerts role="status"></div>
         <template>
           <div class="rx-row">
             <div><label>Drug</label><select name="drug_id" required><option value="">Select drug…</option>
@@ -94,7 +97,7 @@
           </div>
         </template>
         <datalist id="freq-list"><option value="OD"><option value="BD"><option value="TDS"><option value="QID"><option value="Nocte"><option value="STAT"><option value="PRN"></datalist>
-        <div class="row-between" style="margin-top:4px">
+        <div class="row-between" style="margin-top:4px;flex-wrap:wrap">
           <button type="button" class="btn btn-sm btn-ghost" data-add-row>{{ m.icon("plus") }}Add another drug</button>
           <button class="btn btn-primary" type="submit">{{ m.icon("send") }}Send to pharmacy</button>
         </div>
@@ -112,7 +115,7 @@
         <thead><tr><th>Test</th><th>Priority</th><th>Result</th><th>Status</th></tr></thead>
         <tbody>{% for o in enc.lab_orders %}
           <tr><td class="strong">{{ o.test.name }}<div class="sub">{{ o.created_at|time }}</div></td><td>{{ m.badge(o.priority) }}</td>
-            <td>{% if o.result_value %}<div class="{{ 'danger-text strong' if o.is_abnormal }}">{{ o.result_value }} {{ o.test.unit or "" }}{% if o.is_abnormal %} ⚠{% endif %}</div>
+            <td>{% if o.result_value %}<div class="{{ 'danger-text strong' if o.is_abnormal }}">{{ o.result_value }} {{ o.test.unit or "" }}{% if o.is_abnormal %} ⚠ {{ o.flag_label }}{% endif %}</div>
                 <div class="sub">Ref: {{ o.test.reference_range or "—" }}{% if o.result_notes %} · {{ o.result_notes }}{% endif %}</div>
                 {% else %}<span class="muted">{{ o.result_notes or "Pending" }}</span>{% endif %}</td>
             <td>{{ m.badge(o.status) }}</td></tr>
@@ -150,12 +153,17 @@
       </dl></div>
     </div>
 
+    {% set score = current_score(enc.vitals, patient.date_of_birth) %}
     <div class="card" id="vitals">
-      <div class="card-head"><h2>{{ m.icon("heart-pulse") }}Vitals</h2>{% if enc.vitals %}<span class="small muted">{{ enc.vitals|length }} reading(s)</span>{% endif %}</div>
+      <div class="card-head"><h2>{{ m.icon("heart-pulse") }}Vitals</h2>{% if enc.vitals %}<span class="row">{{ m.news(score) }}<span class="small muted">{{ enc.vitals|length }} reading(s)</span></span>{% endif %}</div>
       {% if enc.vitals %}{% set v = enc.vitals[0] %}
         <div class="card-body">
           <div class="small muted" style="margin-bottom:8px">{{ v.recorded_at|dt }} · {{ v.recorded_by.full_name if v.recorded_by else "" }}</div>
           {% include "visits/_vitals_tiles.html" %}
+          {% if score %}<div class="alert {{ score.tone if score.tone != 'muted' else 'info' }}" style="margin-top:10px">{{ m.icon("activity") }}<div><strong>NEWS2 {{ score.text }}</strong>{% if score.vitals.id != v.id %} from {{ score.vitals.recorded_at|time }}{% endif %} — {{ score.response }}
+            {% if score.missing %}<div class="small">Not recorded: {{ score.missing|join(", ") }}. The true score may be higher.</div>{% endif %}
+            <div class="small">Not valid in pregnancy.</div></div></div>
+          {% elif patient.age < 16 %}<p class="small muted" style="margin-top:10px">NEWS2 is not used under 16. The shaded ranges are for adults.</p>{% endif %}
           {% if v.flags %}<div class="alert danger" style="margin-top:10px">{{ m.icon("triangle-alert") }}<span>Out-of-range: {{ v.flags|join(", ")|replace("_", " ") }}</span></div>{% endif %}
         </div>
       {% endif %}
@@ -170,6 +178,8 @@
           {{ m.field("diastolic", "Diastolic", type="number") }}
           {{ m.field("respiratory_rate", "Resp. rate", type="number") }}
           {{ m.field("spo2", "SpO₂ (%)", type="number", attrs='max="100"') }}
+          {{ m.select("on_oxygen", "Breathing", [("no","Room air"),("yes","On oxygen")], blank="Not recorded") }}
+          {{ m.select("consciousness", "Consciousness", options(models.Consciousness, "label", "value"), blank="Not assessed") }}
           {{ m.field("weight_kg", "Weight (kg)", type="number", attrs='step="0.1"') }}
           {{ m.field("height_cm", "Height (cm)", type="number", attrs='step="0.1"') }}
           {{ m.select("priority", "Triage priority", [("routine","Routine"),("urgent","Urgent"),("emergency","Emergency")], enc.priority.value, blank=None, cls="span-2") }}

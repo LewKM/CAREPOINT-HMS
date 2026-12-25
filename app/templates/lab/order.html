@@ -21,7 +21,9 @@
         <hr>
         <div class="fieldset-title">Result</div>
         <div class="{{ 'alert danger' if o.is_abnormal else 'alert success' }}">{{ m.icon("triangle-alert" if o.is_abnormal else "circle-check") }}
-          <div><strong>{{ o.result_value }} {{ o.test.unit or "" }}</strong>{% if o.result_notes %}<div>{{ o.result_notes }}</div>{% endif %}</div></div>
+          <div><strong>{{ o.result_value }} {{ o.test.unit or "" }}{% if o.flag_label %} · {{ o.flag_label }}{% endif %}</strong>{% if o.result_notes %}<div>{{ o.result_notes }}</div>{% endif %}</div></div>
+        {% if alert %}<div class="alert {{ 'success' if alert.acknowledged_at else 'warn' }}" style="margin-top:8px">{{ m.icon("circle-check" if alert.acknowledged_at else "phone") }}
+          <span>{% if alert.acknowledged_at %}Acknowledged by {{ alert.acknowledged_by.display_name }}, {{ alert.acknowledged_at|dt }}.{% else %}Not acknowledged yet. Phone {{ o.ordered_by.display_name }}{% if o.ordered_by.phone %} on {{ o.ordered_by.phone }}{% endif %}.{% endif %}</span></div>{% endif %}
         <div class="row-between" style="margin-top:8px"><span class="small muted">Released {{ o.completed_at|dt }} by {{ o.performed_by.full_name if o.performed_by else "—" }}</span>
           <a class="btn btn-sm" href="/visits/{{ o.encounter_id }}/lab-report?order={{ o.id }}">{{ m.icon("printer") }}Print report</a></div>
       {% elif o.status == LS.CANCELLED %}
@@ -40,9 +42,14 @@
         <div class="card-head"><h2>{{ m.icon("clipboard-pen") }}Enter result</h2></div>
         <form method="post" action="/lab/orders/{{ o.id }}/result" class="card-body" data-confirm="Release this result to the doctor? It can't be edited afterwards.">
           {{ m.csrf() }}
-          {{ m.textarea("result_value", "Result" ~ (" (" ~ o.test.unit ~ ")" if o.test.unit else ""), rows=3, required=True, placeholder=o.test.reference_range or "") }}
-          {{ m.textarea("result_notes", "Comments", rows=2) }}
-          <div class="field"><label class="check"><input type="checkbox" name="is_abnormal">Flag as abnormal</label></div>
+          {% if form.confirm %}<div class="alert danger" style="margin-bottom:12px">{{ m.icon("triangle-alert") }}<div><strong>{{ form.confirm.label }}: {{ form.result_value }} {{ o.test.unit or "" }}</strong>
+            <div>Not released yet. Check the reading and the decimal point, then release it again to alert {{ o.ordered_by.display_name }}.</div></div></div>
+          <input type="hidden" name="confirmed_value" value="{{ form.result_value }}">{% endif %}
+          {{ m.textarea("result_value", "Result" ~ (" (" ~ o.test.unit ~ ")" if o.test.unit else ""), form.result_value, rows=3, required=True, placeholder=o.test.reference_range or "") }}
+          {{ m.textarea("result_notes", "Comments", form.result_notes, rows=2) }}
+          <div class="field"><label class="check"><input type="checkbox" name="is_abnormal" {{ 'checked' if form.is_abnormal }}>Flag as abnormal</label>
+            <label class="check" style="margin-top:6px"><input type="checkbox" name="is_critical">Critical: alert the doctor now</label>
+            <div class="hint">{% if limits %}A single number is flagged automatically against the reference range.{% else %}This test has no numeric limits, so check the flags yourself.{% endif %}</div></div>
           <button class="btn btn-primary btn-block" type="submit">{{ m.icon("send") }}Release result</button>
         </form>
       </div>

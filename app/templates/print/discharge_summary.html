@@ -24,6 +24,20 @@
   {% if adm.encounter.follow_up_date %}<p style="margin-top:2.5mm"><span class="strong">Follow-up appointment:</span> {{ adm.encounter.follow_up_date|date("%A, %d %B %Y") }}</p>{% endif %}
 </div>
 {{ d.medication(adm.encounter.prescriptions, "Medication during stay and on discharge") }}
+{% if orders %}
+<div class="section">
+  <h2>Medicines given on the ward</h2>
+  <table class="grid">
+    <colgroup><col style="width:36%"><col style="width:11%"><col style="width:11%"><col style="width:11%"><col style="width:11%"><col style="width:20%"></colgroup>
+    <thead><tr><th>Drug</th><th class="num">Given</th><th class="num">Refused</th><th class="num">Held</th><th class="num">Missed</th><th>Last given</th></tr></thead>
+    <tbody>{% for o in orders %}{% set given = o.doses|selectattr("status", "equalto", models.DoseStatus.GIVEN)|list %}
+      <tr><td class="strong">{{ o.drug.label }}<span class="sub">{{ o.item.dose }} · {{ o.item.frequency }}</span></td><td class="num">{{ given|length }}</td>
+        {% for s in (models.DoseStatus.REFUSED, models.DoseStatus.HELD, models.DoseStatus.MISSED) %}<td class="num">{{ o.doses|selectattr("status", "equalto", s)|list|length }}</td>{% endfor %}
+        <td>{{ (given|map(attribute="given_at")|max)|dt if given else "—" }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+</div>
+{% endif %}
 {{ d.lab_results(adm.encounter.lab_orders) }}
 {{ d.signoff(adm.discharged_by.full_name if adm.discharged_by else "", "Discharging doctor") }}
 {% endblock %}

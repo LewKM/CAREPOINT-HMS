@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Safety check · {{ patient.full_name }}{% endblock %}
+{% block content %}
+<div class="crumbs"><a href="/visits/{{ enc.id }}#prescriptions">Visit #{{ enc.id }}</a> <span>/</span> Safety check</div>
+{{ m.patient_banner(patient) }}
+<form method="post" action="/visits/{{ enc.id }}/prescriptions">
+  {{ m.csrf() }}
+  <input type="hidden" name="notes" value="{{ notes }}">
+  <div class="split">
+    <div class="card">
+      <div class="card-head"><h2>{{ m.icon("shield") }}{{ "Review before sending" if report.alerts else "No alerts left" }}</h2><span class="small muted">Not sent to the pharmacy yet</span></div>
+      <div class="card-body">
+        {{ m.safety_alerts(report.alerts) }}
+        {% for a in report.alerts %}<input type="hidden" name="seen" value="{{ a.key }}">{% endfor %}
+        {% if not report.alerts %}<div class="alert success">{{ m.icon("circle-check") }}<span>The remaining drugs raise no alerts.</span></div>{% endif %}
+        {{ m.unchecked(report.unchecked) }}
+        <div style="margin-top:16px">
+          {% if report.critical %}
+          <div class="field {{ 'has-error' if error }}"><label for="f-reason">Why is this still the right choice? <span class="req">*</span></label>
+            <textarea id="f-reason" name="override_reason" rows="2" required minlength="5" placeholder="e.g. Tolerated it in 2025 with no reaction">{{ override_reason }}</textarea>
+            {% if error %}<div class="error">{{ error }}</div>{% else %}<div class="hint">The pharmacist will see this, and it is kept with the prescription.</div>{% endif %}</div>
+          {% endif %}
+          <div class="row-between">
+            <a class="btn btn-ghost" href="/visits/{{ enc.id }}#prescriptions">Discard and start again</a>
+            <button class="btn btn-primary" type="submit">{{ m.icon("send") }}{{ "Prescribe anyway" if report.alerts else "Send to pharmacy" }}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>{{ m.icon("pill") }}This prescription</h2></div>
+      <ul class="list">{% for i, drug in lines %}
+        <li><div class="grow"><div class="strong">{{ drug.label }}</div>
+          <div class="small muted">{{ i.dose }} · {{ i.frequency }} · {{ i.duration_days }} days · Qty {{ i.quantity }}{% if i.instructions %} · {{ i.instructions }}{% endif %}</div></div>
+          <input type="hidden" name="drug_id" value="{{ drug.id }}"><input type="hidden" name="dose" value="{{ i.dose }}">
+          <input type="hidden" name="frequency" value="{{ i.frequency }}"><input type="hidden" name="duration_days" value="{{ i.duration_days }}">
+          <input type="hidden" name="quantity" value="{{ i.quantity }}"><input type="hidden" name="instructions" value="{{ i.instructions or '' }}">
+          <button class="btn btn-sm" type="submit" formnovalidate formaction="/visits/{{ enc.id }}/prescriptions?drop={{ loop.index0 }}">{{ m.icon("trash-2") }}Remove</button></li>
+      {% endfor %}</ul>
+    </div>
+  </div>
+</form>
+{% endblock %}

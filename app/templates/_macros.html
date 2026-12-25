@@ -125,3 +125,26 @@
   {% if error %}<div class="error">{{ error }}</div>{% else %}<div class="hint">Not registered yet? <a href="/patients/new">Register the patient</a> first.</div>{% endif %}
 </div>
 {% endmacro %}
+
+{% macro safety_alerts(alerts) %}
+{% for a in alerts %}
+<div class="alert {{ 'danger' if a.severity == 'critical' else 'warn' }}" style="margin-bottom:8px">{{ icon("triangle-alert") }}
+  <div><strong>{{ a.title }}</strong><div>{{ a.detail }}</div>
+    {% if a.accepted_by is defined %}<div class="small" style="margin-top:4px">Accepted by {{ a.accepted_by.display_name }}{% if a.override_reason %}: {{ a.override_reason }}{% endif %}</div>{% endif %}</div></div>
+{% endfor %}
+{% endmacro %}
+
+{% macro unchecked(items) %}
+{% if items %}<div class="alert info" style="margin-top:8px">{{ icon("info") }}<div><strong>Check these yourself</strong>{% for u in items %}<div>{{ u }}.</div>{% endfor %}</div></div>{% endif %}
+{% endmacro %}
+
+{% macro acknowledge(a) %}
+<form method="post" action="/alerts/{{ a.id }}/acknowledge" class="row" style="margin-top:8px">
+  {{ csrf() }}<input type="text" name="action_taken" required placeholder="What are you doing about it?" aria-label="Action taken" style="flex:1;min-width:200px">
+  <button class="btn btn-primary" type="submit">{{ icon("check") }}Acknowledge</button>
+</form>
+{% endmacro %}
+
+{% macro news(score) -%}
+{% if score %}<span class="badge tone-{{ score.tone }}" title="{{ score.response }}">NEWS2 {{ score.text }}</span>{% endif %}
+{%- endmacro %}

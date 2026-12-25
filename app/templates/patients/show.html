@@ -44,7 +44,7 @@
           <thead><tr><th>Test</th><th>Result</th><th>Status</th><th>Date</th></tr></thead>
           <tbody>{% for o in labs %}
             <tr><td class="strong">{{ o.test.name }}</td>
-              <td>{% if o.result_value %}<span class="{{ 'danger-text strong' if o.is_abnormal }}">{{ o.result_value|truncate(70) }}</span>{% if o.test.unit %} <span class="muted">{{ o.test.unit }}</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
+              <td>{% if o.result_value %}<span class="{{ 'danger-text strong' if o.is_abnormal }}">{{ o.result_value|truncate(70) }}{% if o.is_abnormal %} ({{ o.flag_label }}){% endif %}</span>{% if o.test.unit %} <span class="muted">{{ o.test.unit }}</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
               <td>{{ m.badge(o.status) }}</td><td class="nowrap muted">{{ o.created_at|date }}</td></tr>
           {% endfor %}</tbody></table></div>
         {% else %}{{ m.empty("No lab tests ordered.", "flask-conical") }}{% endif %}

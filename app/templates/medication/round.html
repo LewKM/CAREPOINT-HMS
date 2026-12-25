@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Medication round{% endblock %}
+{% block content %}
+{% call m.page_head("Medication round", "Doses overdue, due now, and due in the next 4 hours.") %}<span class="live-stamp" data-live-stamp>Live</span>{% endcall %}
+<nav class="tabs" style="margin-bottom:14px;flex-wrap:wrap">
+  <a class="{{ 'active' if not ward }}" href="/medication">All wards</a>
+  {% for w in wards %}<a class="{{ 'active' if ward == w.id }}" href="?ward={{ w.id }}">{{ w.name }}</a>{% endfor %}
+</nav>
+<div id="round" data-live="30">
+  <div class="row" style="margin-bottom:14px">
+    <span class="badge tone-{{ 'danger' if late else 'success' }}">{{ late }} overdue</span><span class="badge tone-info">{{ due }} due now</span></div>
+  {% for p in patients %}{% set adm = p.adm %}
+  <div class="card">
+    <div class="card-head"><h2><a href="/admissions/{{ adm.id }}#chart" style="color:inherit">{{ adm.patient.full_name }}</a></h2>
+      <span class="row"><span class="badge plain tone-primary">{{ adm.bed.ward.name }} · {{ adm.bed.label }}</span>
+        {% if adm.patient.allergies %}<span class="allergy">{{ m.icon("triangle-alert") }}{{ adm.patient.allergies }}</span>{% endif %}</span></div>
+    <ul class="list">{% for d in p.doses %}{% set o = d.order %}
+      <li data-key="d{{ d.id }}-{{ d.lateness }}"><span class="strong nowrap" style="min-width:52px">{{ d.due_at|time }}</span>
+        <div class="grow"><div class="strong">{{ o.drug.label }}{% if o.is_critical %} <span class="badge tone-danger">Time-critical</span>{% endif %}</div>
+          <div class="small muted">{{ o.item.dose }} · {{ o.item.frequency }}{% if o.item.instructions %} · {{ o.item.instructions }}{% endif %}</div></div>
+        {{ m.badge(d.lateness, d.lateness|capitalize) }}
+        {% if can(user, "meds.give") %}<a class="btn btn-sm {{ 'btn-primary' if d.lateness != 'upcoming' }}" href="/medication/doses/{{ d.id }}">Give</a>{% endif %}</li>
+    {% endfor %}</ul>
+  </div>
+  {% else %}<div class="card">{{ m.empty("No doses due in the next 4 hours.", "circle-check") }}</div>{% endfor %}
+</div>
+{% endblock %}

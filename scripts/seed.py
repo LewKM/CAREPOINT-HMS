@@ -64,6 +64,9 @@ LAB_TESTS = [
     ("VDRL", "VDRL (Syphilis)", "Serology", "Serum", None, "Non-reactive", 400, 2),
 ]
 
+# Results at or beyond these raise a critical alert: code → (low, high). The lab should confirm them locally.
+CRITICAL_LIMITS = {"RBS": ("2.8", "25"), "FBS": ("2.8", "25")}
+
 # name, generic, form, strength, price, stock, reorder, expiry offset (days)
 DRUGS = [
     ("Panadol", "Paracetamol", "Tablet", "500 mg", 5, 2000, 300, 540),
@@ -130,8 +133,10 @@ def seed(demo: bool) -> None:
         existing_tests = set(db.scalars(select(LabTest.code)))
         for code, name, cat, specimen, unit, ref, price, tat in LAB_TESTS:
             if code not in existing_tests:
+                low, high = CRITICAL_LIMITS.get(code, (None, None))
                 db.add(LabTest(code=code, name=name, category=cat, specimen=specimen, unit=unit, reference_range=ref,
-                               price=Decimal(price), turnaround_hours=tat))
+                               price=Decimal(price), turnaround_hours=tat,
+                               critical_low=low and Decimal(low), critical_high=high and Decimal(high)))
 
         existing_drugs = set(db.scalars(select(Drug.name)))
         new_drugs = []

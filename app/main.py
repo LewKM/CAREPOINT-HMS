@@ -7,7 +7,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from .config import BASE_DIR, settings
-from .routers import admin, appointments, auth, billing, dashboard, lab, patients, pharmacy, visits, wards
+from .routers import admin, alerts, appointments, auth, billing, dashboard, lab, medication, patients, pharmacy, visits, wards
 from .security import Forbidden, LoginRequired, PasswordChangeRequired, csrf_protect
 from .templating import redirect, render
 
@@ -82,5 +82,5 @@ def healthz():
     return {"ok": True}
 
 
-for module in (auth, dashboard, patients, appointments, visits, wards, pharmacy, lab, billing, admin):
+for module in (auth, dashboard, patients, appointments, visits, alerts, wards, medication, pharmacy, lab, billing, admin):
     app.include_router(module.router)

@@ -5,6 +5,8 @@
   <div class="vital {{ 'flag' if 'pulse' in f }}"><div class="k">Pulse</div><div class="v">{{ v.pulse or "—" }}<small> bpm</small></div></div>
   <div class="vital {{ 'flag' if 'respiratory_rate' in f }}"><div class="k">Resp. rate</div><div class="v">{{ v.respiratory_rate or "—" }}<small> /min</small></div></div>
   <div class="vital {{ 'flag' if 'spo2' in f }}"><div class="k">SpO₂</div><div class="v">{{ v.spo2 or "—" }}<small> %</small></div></div>
+  {% if v.on_oxygen is not none %}<div class="vital {{ 'flag' if v.on_oxygen }}"><div class="k">Breathing</div><div class="v"><small>{{ "On oxygen" if v.on_oxygen else "Room air" }}</small></div></div>{% endif %}
+  {% if v.consciousness %}<div class="vital {{ 'flag' if v.consciousness != models.Consciousness.ALERT }}"><div class="k">Consciousness</div><div class="v"><small>{{ v.consciousness.label }}</small></div></div>{% endif %}
   <div class="vital"><div class="k">Weight</div><div class="v">{{ v.weight_kg or "—" }}<small> kg</small></div></div>
   <div class="vital"><div class="k">BMI</div><div class="v">{{ v.bmi or "—" }}</div></div>
 </div>

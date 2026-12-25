@@ -276,6 +276,91 @@
     if (!list.children.length) add();
   }
 
+  // ---- prescribing: show safety alerts as drugs are picked. The server checks again on submit.
+  function initRxCheck(form) {
+    const box = form.querySelector("[data-rx-alerts]");
+    let last = "", seq = 0;
+    function line(cls, icon, title, detail) {
+      const el = document.createElement("div"); el.className = `alert ${cls}`; el.style.marginBottom = "8px";
+      const text = document.createElement("div"), strong = document.createElement("strong"), more = document.createElement("div");
+      strong.textContent = title; more.textContent = detail; text.append(strong, more);
+      el.append(iconSvg(icon), text); return el;
+    }
+    async function run() {
+      const ids = Array.from(form.querySelectorAll("[name=drug_id]"), (s) => s.value).filter(Boolean);
+      if (ids.join() === last) return;
+      last = ids.join();
+      const mine = ++seq;
+      if (!ids.length) { box.replaceChildren(); return; }
+      try {
+        const r = await fetch(`${form.dataset.rxCheck}?${ids.map((i) => `drug_id=${encodeURIComponent(i)}`).join("&")}`, { headers: { Accept: "application/json" } });
+        if (!r.ok || r.redirected) throw new Error("check failed");
+        const data = await r.json();
+        if (mine !== seq) return;
+        box.replaceChildren(...data.alerts.map((a) => line(a.severity === "critical" ? "danger" : "warn", "triangle-alert", a.title, a.detail)));
+        if (data.unchecked.length) box.appendChild(line("info", "info", "Check these yourself", data.unchecked.join(". ") + "."));
+      } catch (err) {
+        if (mine !== seq) return;
+        last = "";
+        box.replaceChildren(line("info", "info", "Couldn't check these drugs yet", "They will be checked when you send the prescription."));
+      }
+    }
+    form.addEventListener("change", (e) => { if (e.target.matches("[name=drug_id]")) run(); });
+    form.addEventListener("click", (e) => { if (e.target.closest("[data-remove-row]")) setTimeout(run); });
+  }
+
+  // ---- scan fields: a USB scanner types the code and presses Enter; phones can use the camera where the browser can read QR codes
+  function initScan(box) {
+    const input = box.querySelector("input"), btn = box.querySelector("[data-camera]");
+    input.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();  // the scanner's Enter moves on; it must never submit the dose
+      const all = Array.from(document.querySelectorAll("[data-scan] input"));
+      const next = all[all.indexOf(input) + 1];
+      if (next) next.focus(); else input.blur();
+    });
+    if (!btn || !("BarcodeDetector" in window) || !navigator.mediaDevices) return;
+    btn.hidden = false;
+    let stream = null, video = null;
+    function close() { stream?.getTracks().forEach((t) => t.stop()); video?.remove(); stream = video = null; }
+    btn.addEventListener("click", async () => {
+      if (stream) { close(); return; }
+      try {
+        const detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+        video = document.createElement("video"); video.className = "scan-video"; video.playsInline = true; video.muted = true;
+        video.srcObject = stream; box.after(video); await video.play();
+        (async function look() {
+          if (!stream) return;
+          const found = await detector.detect(video).catch(() => []);
+          if (!stream) return;
+          if (found.length) { input.value = found[0].rawValue; close(); navigator.vibrate?.(80); return; }
+          setTimeout(look, 200);
+        })();
+      } catch (err) { close(); input.placeholder = "Camera not available: type the code"; input.focus(); }
+    });
+  }
+
+  // ---- clinical alerts bell: fetched after load so it never slows a page down
+  function initAlertBell() {
+    const bell = document.querySelector("[data-alerts]");
+    if (!bell) return;
+    const badge = bell.querySelector(".count");
+    async function poll() {
+      if (document.hidden) return true;
+      try {
+        const r = await fetch("/alerts/count", { headers: { Accept: "application/json" } });
+        if (r.redirected) return false;  // signed out
+        if (!r.ok) return true;
+        const { open } = await r.json();
+        badge.hidden = !open; badge.textContent = open > 99 ? "99+" : open;
+        bell.setAttribute("aria-label", open ? `Clinical alerts, ${open} open` : "Clinical alerts");
+      } catch (err) { /* network blip: try again next tick */ }
+      return true;
+    }
+    (function tick() { poll().then((on) => { if (on) setTimeout(tick, 60000); }); })();
+  }
+
   // ---- auto-fill quantity: dose count × frequency per day × days for tablets
   const PER_DAY = { od: 1, "once daily": 1, bd: 2, "twice daily": 2, tds: 3, "three times daily": 3, qid: 4, "four times daily": 4, nocte: 1, stat: 1 };
   document.addEventListener("change", (e) => {
@@ -424,5 +509,8 @@
     flashes();
     document.querySelectorAll("[data-lookup]").forEach(initLookup);
     document.querySelectorAll("[data-repeat]").forEach(initRepeat);
+    document.querySelectorAll("[data-rx-check]").forEach(initRxCheck);
+    initAlertBell();
+    document.querySelectorAll("[data-scan]").forEach(initScan);
   });
 })();

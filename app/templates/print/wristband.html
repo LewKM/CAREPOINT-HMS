@@ -1,0 +1,7 @@
+{% extends "print/_small.html" %}
+{% block title %}Wristband{% endblock %}
+{% block content %}
+<div class="tag" style="width:100mm">{{ qr|safe }}<div><div class="big">{{ patient.last_name|upper }}, {{ patient.first_name }}</div>
+  <div>Born {{ patient.date_of_birth|date }} · {{ patient.gender.label }}</div><div class="big">{{ patient.mrn }}</div>
+  {% if patient.allergies and can(user, "patients.clinical") %}<div class="flag">ALLERGY: {{ patient.allergies }}</div>{% endif %}</div></div>
+{% endblock %}

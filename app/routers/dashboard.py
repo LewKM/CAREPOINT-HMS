@@ -5,14 +5,19 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
+from ..config import settings
 from ..db import get_db
 from ..models import (
-    LAB_PRIORITY_RANK, PRIORITY_RANK, Admission, AdmissionStatus, Appointment, AppointmentStatus, AuditLog, Bed,
-    BedStatus, Department, Drug, Encounter, EncounterStatus, Invoice, InvoiceItem, InvoiceStatus, LabOrder, LabStatus,
-    Patient, Payment, Prescription, PrescriptionStatus, Role, User, Ward,
+    LAB_PRIORITY_RANK, Admission, AdmissionStatus, Appointment, AppointmentStatus, AuditLog, Bed,
+    BedStatus, ClinicalAlert, Department, Drug, Encounter, EncounterStatus, Invoice, InvoiceItem, InvoiceStatus, LabOrder, LabStatus,
+    DoseStatus, MedicationDose, MedicationOrder,
+    Patient, Payment, Prescription, PrescriptionStatus, Role, User, Ward, utcnow,
 )
 from ..security import current_user
+from ..services.alerts import needs
+from ..services.early_warning import scores_for, urgency
 from ..templating import render
+from ..services.medication import WINDOW
 from ..utils import day_bounds, today_local
 
 router = APIRouter()
@@ -20,8 +25,13 @@ router = APIRouter()
 ACTIVE = (EncounterStatus.WAITING, EncounterStatus.TRIAGED, EncounterStatus.IN_PROGRESS)
 
 
-def _queue_sorted(encounters):
-    return sorted(encounters, key=lambda e: (PRIORITY_RANK[e.priority], e.checked_in_at))
+def _queue_sorted(encounters, scores=None):
+    return sorted(encounters, key=lambda e: urgency(e, scores or {}))
+
+
+def _alerts(db, where):
+    return db.scalars(select(ClinicalAlert).options(joinedload(ClinicalAlert.patient), joinedload(ClinicalAlert.recipient))
+                      .where(where).order_by(ClinicalAlert.severity, ClinicalAlert.created_at).limit(8)).all()
 
 
 def _todays_appointments(db, start, end, doctor_id=None):
@@ -107,12 +117,16 @@ def doctor_ctx(db, start, end, user):
                        .where(Encounter.status.in_(ACTIVE),
                               (Encounter.doctor_id == user.id) | Encounter.doctor_id.is_(None))).all()
     since = start - timedelta(days=2)
+    inpatients = db.scalars(select(Admission).options(joinedload(Admission.patient), joinedload(Admission.bed).joinedload(Bed.ward))
+                            .where(Admission.status == AdmissionStatus.ADMITTED, Admission.admitting_doctor_id == user.id)
+                            .order_by(Admission.admitted_at)).all()
+    scores = scores_for(db, {e.id: e.patient for e in queue} | {a.encounter_id: a.patient for a in inpatients})
     return dict(
-        queue=_queue_sorted(queue),
+        queue=_queue_sorted(queue, scores),
+        scores=scores,
+        alerts=_alerts(db, needs(user)),
         appointments=_todays_appointments(db, start, end, user.id),
-        inpatients=db.scalars(select(Admission).options(joinedload(Admission.patient), joinedload(Admission.bed).joinedload(Bed.ward))
-                              .where(Admission.status == AdmissionStatus.ADMITTED, Admission.admitting_doctor_id == user.id)
-                              .order_by(Admission.admitted_at)).all(),
+        inpatients=inpatients,
         results=db.scalars(select(LabOrder).options(joinedload(LabOrder.patient), joinedload(LabOrder.test))
                            .where(LabOrder.ordered_by_id == user.id, LabOrder.status == LabStatus.COMPLETED,
                                   LabOrder.completed_at >= since)
@@ -125,13 +139,20 @@ def doctor_ctx(db, start, end, user):
 def nurse_ctx(db, start, end, user):
     active = db.scalars(select(Encounter).options(joinedload(Encounter.patient), joinedload(Encounter.doctor))
                         .where(Encounter.status.in_(ACTIVE))).all()
+    inpatients = db.scalars(select(Admission).options(joinedload(Admission.patient), joinedload(Admission.bed).joinedload(Bed.ward),
+                                                      joinedload(Admission.admitting_doctor))
+                            .where(Admission.status == AdmissionStatus.ADMITTED).order_by(Admission.admitted_at)).all()
+    scores = scores_for(db, {a.encounter_id: a.patient for a in inpatients})
     return dict(
+        alerts=_alerts(db, ClinicalAlert.acknowledged_at.is_(None)),
+        doses_waiting=db.scalar(select(func.count(MedicationDose.id)).join(MedicationOrder).where(
+            MedicationDose.status == DoseStatus.DUE, MedicationDose.due_at <= utcnow() + WINDOW,
+            MedicationOrder.stopped_at.is_(None))) if settings.medication_chart else None,
+        scores=scores,
         triage=_queue_sorted([e for e in active if e.status == EncounterStatus.WAITING]),
         awaiting_doctor=len([e for e in active if e.status == EncounterStatus.TRIAGED]),
         census=_ward_census(db),
-        inpatients=db.scalars(select(Admission).options(joinedload(Admission.patient), joinedload(Admission.bed).joinedload(Bed.ward),
-                                                        joinedload(Admission.admitting_doctor))
-                              .where(Admission.status == AdmissionStatus.ADMITTED).order_by(Admission.admitted_at)).all(),
+        inpatients=sorted(inpatients, key=lambda a: -(scores[a.encounter_id].total if a.encounter_id in scores else 0)),
         cleaning=db.scalars(select(Bed).options(joinedload(Bed.ward)).where(Bed.status == BedStatus.CLEANING)).all(),
     )
 

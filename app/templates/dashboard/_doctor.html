@@ -7,6 +7,7 @@
 </div>
 <div class="split-wide">
   <div class="stack">
+    {% include "alerts/_card.html" %}
     <div class="card">
       <div class="card-head"><h2>{{ m.icon("stethoscope") }}My queue</h2><a class="btn btn-sm btn-ghost" href="/visits?mine=1">Full queue {{ m.icon("arrow-right") }}</a></div>
       {% if queue %}
@@ -16,7 +17,7 @@
         {% for e in queue %}
           <tr data-key="v{{ e.id }}" data-href="/visits/{{ e.id }}" class="row-link">
             <td>{{ m.patient_cell(e.patient, link=False) }}<div class="sub" style="margin-left:42px">{{ e.chief_complaint or "" }}</div></td>
-            <td>{{ m.badge(e.priority) }}</td><td>{{ m.badge(e.status) }}</td>
+            <td>{{ m.badge(e.priority) }}{% if e.id in scores %} {{ m.news(scores[e.id]) }}{% endif %}</td><td>{{ m.badge(e.status) }}</td>
             <td class="nowrap muted"><span class="wait {{ e.checked_in_at|wait_tone if e.status != models.EncounterStatus.IN_PROGRESS }}">{{ e.checked_in_at|ago }}</span></td>
             <td class="right"><a class="btn btn-sm btn-primary" href="/visits/{{ e.id }}">Open</a></td>
           </tr>
@@ -38,7 +39,7 @@
       <div class="card-head"><h2>{{ m.icon("flask-conical") }}New lab results</h2></div>
       {% if results %}
       <ul class="list">{% for o in results %}
-        <li data-key="r{{ o.id }}"><div class="grow"><div class="strong">{{ o.test.name }} {% if o.is_abnormal %}<span class="badge tone-danger">Abnormal</span>{% endif %}</div>
+        <li data-key="r{{ o.id }}"><div class="grow"><div class="strong">{{ o.test.name }} {% if o.is_abnormal %}<span class="badge tone-danger">{{ o.flag_label }}</span>{% endif %}</div>
           <div class="small muted">{{ o.patient.full_name }} · {{ o.completed_at|ago }}</div>
           <div class="small">{{ o.result_value|truncate(80) }}</div></div>
           <a class="btn btn-sm" href="/visits/{{ o.encounter_id }}#labs">View</a></li>
@@ -49,7 +50,7 @@
       <div class="card-head"><h2>{{ m.icon("bed-double") }}My inpatients</h2></div>
       {% if inpatients %}
       <ul class="list">{% for a in inpatients %}
-        <li><div class="grow"><a class="strong" href="/admissions/{{ a.id }}">{{ a.patient.full_name }}</a><div class="small muted">{{ a.bed.ward.name }} · {{ a.bed.label }} · day {{ a.days }}</div></div></li>
+        <li><div class="grow"><a class="strong" href="/admissions/{{ a.id }}">{{ a.patient.full_name }}</a><div class="small muted">{{ a.bed.ward.name }} · {{ a.bed.label }} · day {{ a.days }}</div></div>{{ m.news(scores.get(a.encounter_id)) }}</li>
       {% endfor %}</ul>
       {% else %}{{ m.empty("No admitted patients under your care.", "bed") }}{% endif %}
     </div>

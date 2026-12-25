@@ -4,18 +4,22 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
+from ..config import settings
 from ..db import get_db
 from ..models import (
     Admission, AdmissionStatus, Bed, BedStatus, ChargeCategory, ClinicalNote, Encounter, LabOrder, NoteType,
-    Prescription, PrescriptionItem, Role, User, Ward, utcnow,
+    Prescription, PrescriptionItem, Role, User, Vitals, Ward, utcnow,
 )
 from ..permissions import can
 from ..security import require
+from ..services.alerts import open_alerts
 from ..services.audit import audit
 from ..services.billing import charge
 from ..services.documents import document
+from ..services.medication import stop_admission
 from ..templating import back, flash, redirect, render
 from ..utils import blank, get_or_404, paginate
+from .medication import chart_context
 from .visits import close_encounter
 
 router = APIRouter()
@@ -62,7 +66,7 @@ def admissions(request: Request, status: str = "admitted", page: int = 1, user: 
 
 
 @router.get("/admissions/{admission_id}")
-def admission(request: Request, admission_id: int, user: User = Depends(require("wards.view")),
+def admission(request: Request, admission_id: int, chart: str = "", user: User = Depends(require("wards.view")),
               db: Session = Depends(get_db)):
     adm = db.scalar(select(Admission).options(
         joinedload(Admission.patient), joinedload(Admission.bed).joinedload(Bed.ward), joinedload(Admission.admitting_doctor),
@@ -74,6 +78,13 @@ def admission(request: Request, admission_id: int, user: User = Depends(require(
     if can(user, "wards.transfer") and adm.status == AdmissionStatus.ADMITTED:
         ctx["free_beds"] = db.scalars(select(Bed).join(Ward).options(joinedload(Bed.ward))
                                       .where(Bed.status == BedStatus.AVAILABLE).order_by(Ward.name, Bed.label)).all()
+    if can(user, "patients.clinical"):
+        ctx["alerts"] = open_alerts(db, adm.encounter_id)
+        ctx["observations"] = db.scalars(select(Vitals).options(joinedload(Vitals.recorded_by))
+                                         .where(Vitals.encounter_id == adm.encounter_id)
+                                         .order_by(Vitals.recorded_at.desc(), Vitals.id.desc()).limit(10)).all()
+        if settings.medication_chart:
+            ctx.update(chart_context(db, adm, chart, user))
     audit(db, request, user, "admission.viewed", "admission", adm.id)
     db.commit()
     return render(request, "wards/admission.html", **ctx)
@@ -97,7 +108,8 @@ def discharge_summary(request: Request, admission_id: int, user: User = Depends(
     audit(db, request, user, "admission.printed", "admission", adm.id, "discharge summary")
     db.commit()
     return document(request, "print/discharge_summary.html", f"Discharge-summary-{adm.patient.mrn}-{adm.id}",
-                    adm=adm, patient=adm.patient)
+                    adm=adm, patient=adm.patient,
+                    orders=chart_context(db, adm, "", user)["orders"] if settings.medication_chart else [])
 
 
 def _current(db: Session, admission_id: int) -> Admission:
@@ -162,7 +174,11 @@ def discharge(request: Request, admission_id: int, condition: Annotated[str, For
     if condition not in DISCHARGE_CONDITIONS or not summary.strip():
         flash(request, "A discharge condition and summary are both required.", "error")
         return redirect(f"/admissions/{adm.id}#discharge")
+    if open_alerts(db, adm.encounter_id):
+        flash(request, "Acknowledge the open clinical alerts before discharging this patient.", "error")
+        return redirect(f"/admissions/{adm.id}#alerts")
     adm.discharged_at = utcnow()
+    stop_admission(db, adm, user)
     _bill_bed_days(db, adm, user)
     adm.status = AdmissionStatus.DISCHARGED
     adm.discharged_by_id = user.id

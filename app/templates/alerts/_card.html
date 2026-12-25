@@ -1,0 +1,12 @@
+{# Dashboard card. `alerts` is limited to the most urgent few. #}
+{% if alerts %}
+<div class="card">
+  <div class="card-head"><h2>{{ m.icon("siren") }}Clinical alerts</h2><a class="btn btn-sm btn-ghost" href="/alerts">All alerts {{ m.icon("arrow-right") }}</a></div>
+  <ul class="list">{% for a in alerts %}
+    <li data-key="a{{ a.id }}"><div class="grow"><div class="row">{{ m.badge(a.severity) }}<span class="strong">{{ a.title }}</span></div>
+      <div class="small muted">{{ a.patient.full_name }} · for {{ a.recipient.display_name if a.recipient else "any doctor" }} · {{ a.created_at|ago }}</div>
+      <div class="small">{{ a.detail }}</div></div>
+      <a class="btn btn-sm btn-primary" href="/visits/{{ a.encounter_id }}#alerts">Open</a></li>
+  {% endfor %}</ul>
+</div>
+{% endif %}

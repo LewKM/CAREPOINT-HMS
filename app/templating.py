@@ -12,6 +12,7 @@ from . import models
 from .config import BASE_DIR, settings
 from .permissions import ROLE_SUMMARIES, can
 from .security import csrf_token
+from .services.early_warning import current_score, news2
 from .utils import TZ, now_local, today_local
 
 templates = Jinja2Templates(directory=str(BASE_DIR / "app" / "templates"))
@@ -20,6 +21,7 @@ templates = Jinja2Templates(directory=str(BASE_DIR / "app" / "templates"))
 NAV = [
     ("Overview", [
         ("Dashboard", "/", "layout-dashboard", "dashboard"),
+        ("Clinical alerts", "/alerts", "siren", "alerts.view"),
     ]),
     ("Front desk", [
         ("Patients", "/patients", "users", "patients.view"),
@@ -47,6 +49,10 @@ NAV = [
         ("Audit log", "/admin/audit", "scroll-text", "admin.audit"),
     ]),
 ]
+
+
+if settings.medication_chart:
+    next(items for section, items in NAV if section == "Inpatient").insert(0, ("Medication round", "/medication", "list-checks", "meds.view"))
 
 
 # Command palette (Ctrl+K) shortcuts, alongside every NAV page: (label, href, lucide icon, permission)
@@ -148,6 +154,8 @@ TONES = {
     "ordered": "warn", "collected": "info",
     "open": "warn", "partially_paid": "info", "paid": "success", "void": "muted",
     "routine": "muted", "urgent": "warn", "emergency": "danger", "stat": "danger",
+    "due": "info", "given": "success", "refused": "warn", "held": "warn", "missed": "danger", "overdue": "danger", "upcoming": "muted",
+    "critical": "danger", "warning": "warn",
 }
 
 
@@ -161,6 +169,14 @@ def wait_tone(value: datetime | None) -> str:
         return ""
     mins = (datetime.now(value.tzinfo) - value).total_seconds() / 60
     return "wait-danger" if mins >= 60 else "wait-warn" if mins >= 30 else ""
+
+
+def limit(value: Decimal | None) -> str:
+    """A lab limit without the trailing zeros its column pads it with."""
+    if value is None:
+        return ""
+    text = f"{value:f}"
+    return text.rstrip("0").rstrip(".") if "." in text else text
 
 
 def css_string(value) -> Markup:
@@ -187,10 +203,11 @@ def query(request: Request, **changes) -> str:
     return "?" + urlencode(params) if params else request.url.path
 
 
-templates.env.filters.update(dt=fmt_dt, time=fmt_time, date=fmt_date, money=money, ago=ago, tone=tone, wait_tone=wait_tone, css_string=css_string)
+templates.env.filters.update(dt=fmt_dt, time=fmt_time, date=fmt_date, money=money, ago=ago, tone=tone, wait_tone=wait_tone, css_string=css_string, limit=limit)
 templates.env.globals.update(
     settings=settings, can=can, models=models, Role=models.Role, asset=asset,
     role_summaries=ROLE_SUMMARIES, nav_active=nav_active, query=query, today=today_local, now=now_local, options=options, now_utc=models.utcnow,
+    news2=news2, current_score=current_score,
 )
 
 
